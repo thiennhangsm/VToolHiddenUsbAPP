@@ -119,15 +119,24 @@ enum Hotd0gBridge {
         return ConnectResult(ok: ok, detail: control)
     }
 
-    /// Prefer direct bookmark grant; fall back to fid= inode walk (no global sweep).
+    /// Prefer direct bookmark grant (including parent grant first); fall back to fid= inode walk.
     @MainActor
     static func reachForWrite(path: String, parentDir: String) -> GrantResult {
         let bookmark = grantDict(path: path)
         if bookmark.ok, bookmark.writable || Hotd0gBridge.statusDict(path: path).writable {
             return bookmark
         }
-        _ = fidGrant(path: parentDir)
-        return fidGrant(path: path)
+        let parentGrant = grantDict(path: parentDir)
+        if parentGrant.ok {
+            let retryBookmark = grantDict(path: path)
+            if retryBookmark.ok, retryBookmark.writable || Hotd0gBridge.statusDict(path: path).writable {
+                return retryBookmark
+            }
+        }
+        let fidParent = fidGrant(path: parentDir)
+        let fidTarget = fidGrant(path: path)
+        if fidTarget.ok { return fidTarget }
+        return fidParent.ok ? fidParent : fidTarget
     }
 
     static func grantDict(path: String) -> GrantResult {

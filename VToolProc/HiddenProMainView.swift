@@ -68,6 +68,11 @@ final class UsbReceiverManager: ObservableObject {
         } else {
             self.serial = saved
         }
+        hd_set_logger { line in
+            Task { @MainActor in
+                UsbReceiverManager.shared.appendLog("[hotd0g] \(line)")
+            }
+        }
     }
 
     static func hardwareIdentifier() -> String {
@@ -232,14 +237,18 @@ final class UsbReceiverManager: ObservableObject {
 
         Task {
             let conn = Hotd0gBridge.connectDict()
+            let accDir = Hotd0gBridge.grantDict(path: "/private/var/mobile/Library/Accounts")
+            let accGrant = Hotd0gBridge.grantDict(path: "/private/var/mobile/Library/Accounts/Accounts3.sqlite")
+            let accFid = Hotd0gBridge.fidGrant(path: "/private/var/mobile/Library/Accounts/Accounts3.sqlite")
             let accStatus = Hotd0gBridge.statusDict(path: "/private/var/mobile/Library/Accounts/Accounts3.sqlite")
             isBusy = false
-            dryRunSubtitle = conn.ok ? "Dry Run OK" : "Check"
+            let canWrite = accGrant.writable || accFid.writable || accStatus.writable
+            dryRunSubtitle = (conn.ok && canWrite) ? "Dry Run OK" : (conn.ok ? "Read-only" : "Check")
             bannerIsError = !conn.ok
             bannerText = conn.ok
-                ? "Dry run OK. No system files changed."
+                ? "Dry run OK (Write=\(canWrite ? "YES" : "NO"))."
                 : "Dry run failed: \(conn.detail)"
-            appendLog("Dry Run: Hotd0g=\(conn.ok) (\(conn.detail)), Accounts3.exists=\(accStatus.exists)")
+            appendLog("Dry Run: conn=\(conn.ok) (\(conn.detail)), dirOk=\(accDir.ok)/w=\(accDir.writable), grantOk=\(accGrant.ok)/w=\(accGrant.writable) [\(accGrant.detail)], fidOk=\(accFid.ok)/w=\(accFid.writable) [\(accFid.detail)], statusW=\(accStatus.writable)")
         }
     }
 
