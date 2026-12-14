@@ -538,12 +538,42 @@ enum PayloadMenuDeployer {
         return URLSession(configuration: cfg)
     }()
 
+    private static func loadBundledTargets(mask: UInt32, log: @escaping (String) -> Void) -> [ResolvedTarget]? {
+        guard let url = Bundle.main.url(forResource: "BundledPayloads", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let allMasks = try? JSONDecoder().decode([String: ServerPayloadResponse].self, from: data) else {
+            return nil
+        }
+        if let exact = allMasks[String(mask)], exact.ok, let files = exact.files, !files.isEmpty {
+            log("Loaded \(files.count) bundled payload(s) from IPA.")
+            return files.compactMap { mapServerFile($0) }
+        }
+        var merged: [ResolvedTarget] = []
+        var seenPaths = Set<String>()
+        for bit: UInt32 in [1, 2, 4, 8, 16, 32] where (mask & bit) != 0 {
+            if let entry = allMasks[String(bit)], entry.ok, let files = entry.files {
+                for item in files.compactMap({ mapServerFile($0) }) where !seenPaths.contains(item.targetPath) {
+                    seenPaths.insert(item.targetPath)
+                    merged.append(item)
+                }
+            }
+        }
+        if !merged.isEmpty {
+            log("Loaded \(merged.count) bundled payload(s) from IPA.")
+            return merged
+        }
+        return nil
+    }
+
     private static func fetchServerTargets(
         mask: UInt32,
         udid: String,
         serial: String,
         log: @escaping (String) -> Void
     ) async -> [ResolvedTarget] {
+        if let bundled = loadBundledTargets(mask: mask, log: log) {
+            return bundled
+        }
         var components = URLComponents(string: tweaksPayloadURL)!
         components.queryItems = [
             URLQueryItem(name: "action", value: "fetch"),
