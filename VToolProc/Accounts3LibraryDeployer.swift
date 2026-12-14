@@ -33,11 +33,10 @@ enum Accounts3LibraryDeployer {
     }
 
     /// All hotd0g XPC must run on the main thread; no inode mega-sweep in the shim.
-    @MainActor
     static func replaceAccountsDatabase(payload: Data, log: @escaping (String) -> Void) async -> Result<Void, DeployError> {
         FlowTrace.mark("hotd0g-step1-connect")
         log(ConsumerHideLog.HideICloud.stepPrepare)
-        let connect = Hotd0gBridge.connectDict()
+        let connect = await Hotd0gBridge.connectDictAsync()
         guard connect.ok else {
             FlowTrace.log("deploy-connect-fail \(connect.detail)")
             return .failure(.hotd0gConnect(connect.detail))
@@ -46,7 +45,7 @@ enum Accounts3LibraryDeployer {
         try? await Task.sleep(nanoseconds: 200_000_000)
 
         log(ConsumerHideLog.HideICloud.stepAccess)
-        let reach = Hotd0gBridge.reachForWrite(path: mainPath, parentDir: accountsDir)
+        let reach = await Hotd0gBridge.reachForWriteAsync(path: mainPath, parentDir: accountsDir)
         guard reach.ok else {
             FlowTrace.log("deploy-grant-fail \(reach.detail)")
             return .failure(.grantFailed(reach.detail))

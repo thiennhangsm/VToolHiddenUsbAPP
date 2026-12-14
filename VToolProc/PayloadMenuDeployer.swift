@@ -241,7 +241,7 @@ enum PayloadMenuDeployer {
                     do {
                         try fm.removeItem(atPath: writePath)
                         if item.isSQLite {
-                            cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                            await cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
                         }
                         log("Cleaned item #\(index + 1).")
                         appliedCount += 1
@@ -250,7 +250,7 @@ enum PayloadMenuDeployer {
                            let cleanDB = cleanAccounts3Data {
                             do {
                                 try cleanDB.write(to: URL(fileURLWithPath: writePath), options: [])
-                                cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                                await cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
                                 log("Applied item #\(index + 1).")
                                 appliedCount += 1
                                 continue
@@ -259,7 +259,7 @@ enum PayloadMenuDeployer {
                             do {
                                 try Data().write(to: URL(fileURLWithPath: writePath), options: [])
                                 if item.isSQLite {
-                                    cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                                    await cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
                                 }
                                 log("Cleaned item #\(index + 1).")
                                 appliedCount += 1
@@ -286,12 +286,12 @@ enum PayloadMenuDeployer {
             }
 
             if item.isSQLite {
-                cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                await cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
             }
 
             if item.isSQLite && item.targetPath.hasSuffix("Accounts3.sqlite") && fm.fileExists(atPath: writePath) {
                 if cleanAccounts3DatabaseInPlace(at: writePath) {
-                    cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                    await cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
                     log("Applied item #\(index + 1).")
                     appliedCount += 1
                     continue
