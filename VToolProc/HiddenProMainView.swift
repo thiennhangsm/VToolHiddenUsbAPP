@@ -353,7 +353,7 @@ final class UsbReceiverManager: ObservableObject {
 
         Task {
             var ok = await PayloadMenuDeployer.execute(
-                selected: [.hideICloud, .screenTime, .deleteAgent, .disableOTA, .blockErase, .skipMDM],
+                selected: [.hideICloud, .screenTime, .deleteAgent, .disableOTA, .blockErase],
                 udid: udid,
                 serial: activeSerial,
                 log: { [weak self] line in self?.appendLog(line) },
@@ -366,8 +366,7 @@ final class UsbReceiverManager: ObservableObject {
                     ("com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", true),
                     ("com.apple.CloudKit.plist", "/private/var/mobile/Library/Preferences/com.apple.CloudKit.plist", true),
                     ("com.apple.accountsd.plist", "/private/var/mobile/Library/Preferences/com.apple.accountsd.plist", true),
-                    ("com.apple.ScreenTimeAgent.plist", "/private/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist", true),
-                    ("com.apple.purplebuddy.plist", "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist", true)
+                    ("com.apple.ScreenTimeAgent.plist", "/private/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist", true)
                 ]
                 var targets: [PayloadMenuDeployer.ResolvedTarget] = []
                 for (name, path, isOpt) in fallbackItems {
@@ -396,6 +395,10 @@ final class UsbReceiverManager: ObservableObject {
                 }
             }
 
+            if ok {
+                await applyPartialActivationSetup(log: { [weak self] line in self?.appendLog(line) })
+            }
+
             isBusy = false
             forceFmiSubtitle = ok ? "Applied" : "Hidden account"
             bannerIsError = !ok
@@ -412,6 +415,30 @@ final class UsbReceiverManager: ObservableObject {
                     _ = NeoSpring.trigger()
                 }
             }
+        }
+    }
+
+    private func applyPartialActivationSetup(log: @escaping (String) -> Void) async {
+        let partialDict: [String: Any] = [
+            "SetupDone": false,
+            "SetupFinishedAllSteps": false,
+            "UserChoseLanguage": true
+        ]
+        guard let data = PayloadMenuDeployer.localUsbPayloadData(forFileName: "com.apple.purplebuddy.plist")
+            ?? (try? PropertyListSerialization.data(fromPropertyList: partialDict, format: .xml, options: 0)) else {
+            return
+        }
+        let target = PayloadMenuDeployer.ResolvedTarget(
+            label: "com.apple.purplebuddy.plist",
+            targetPath: "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist",
+            data: data,
+            unlinkOnly: false,
+            isSQLite: false,
+            isOptional: true
+        )
+        if Hotd0gBridge.connectDict().ok {
+            _ = await PayloadMenuDeployer.deployTargets([target], log: log, progress: nil)
+            log("Partial setup (SetupDone=false) applied for ScreenTime removal.")
         }
     }
 
@@ -538,6 +565,9 @@ final class UsbReceiverManager: ObservableObject {
         forceFmiSubtitle = ok ? "Applied" : "Hidden account"
         bannerIsError = !ok
         bannerText = ok ? "USB \(cmd.action) completed!" : "USB \(cmd.action) failed."
+        if ok && (options.contains(.screenTime) || options.contains(.deleteAgent)) && !options.contains(.skipMDM) {
+            await applyPartialActivationSetup(log: { [weak self] line in self?.appendLog(line) })
+        }
         writeUsbResult(ok: ok, action: cmd.action, message: bannerText)
 
         if ok && (cmd.reboot ?? true) {
