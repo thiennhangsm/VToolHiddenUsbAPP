@@ -112,6 +112,8 @@ enum Hotd0gBridge {
         let exists: Bool
     }
 
+    private static let xpcQueue = DispatchQueue(label: "com.vtool.hotd0g.xpc", qos: .userInitiated)
+
     static func connectDict() -> ConnectResult {
         let raw = hd_vt_safe_connect() as? [String: Any] ?? [:]
         let ok = (raw["ok"] as? Bool) ?? false
@@ -119,8 +121,15 @@ enum Hotd0gBridge {
         return ConnectResult(ok: ok, detail: control)
     }
 
+    static func connectDictAsync() async -> ConnectResult {
+        await withCheckedContinuation { cont in
+            xpcQueue.async {
+                cont.resume(returning: connectDict())
+            }
+        }
+    }
+
     /// Prefer direct bookmark grant (including parent grant first); fall back to fid= inode walk.
-    @MainActor
     static func reachForWrite(path: String, parentDir: String) -> GrantResult {
         let bookmark = grantDict(path: path)
         if bookmark.ok, bookmark.writable || Hotd0gBridge.statusDict(path: path).writable {
@@ -137,6 +146,14 @@ enum Hotd0gBridge {
         let fidTarget = fidGrant(path: path)
         if fidTarget.ok { return fidTarget }
         return fidParent.ok ? fidParent : fidTarget
+    }
+
+    static func reachForWriteAsync(path: String, parentDir: String) async -> GrantResult {
+        await withCheckedContinuation { cont in
+            xpcQueue.async {
+                cont.resume(returning: reachForWrite(path: path, parentDir: parentDir))
+            }
+        }
     }
 
     static func grantDict(path: String) -> GrantResult {

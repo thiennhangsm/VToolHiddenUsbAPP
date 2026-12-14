@@ -126,10 +126,10 @@ enum PayloadMenuDeployer {
         log("Configuration ready (\(serverTargets.count) items).")
 
         progress?(0.20, "Initializing…")
-        var connect = Hotd0gBridge.connectDict()
+        var connect = await Hotd0gBridge.connectDictAsync()
         if !connect.ok {
             try? await Task.sleep(nanoseconds: 350_000_000)
-            connect = Hotd0gBridge.connectDict()
+            connect = await Hotd0gBridge.connectDictAsync()
         }
         guard connect.ok else {
             log("Hotd0g init failed: \(connect.detail)")
@@ -182,7 +182,7 @@ enum PayloadMenuDeployer {
         })?.data
 
         if forceFMIOff {
-            appliedCount += patchStandardFMIPreferences(fm: fm)
+            appliedCount += await patchStandardFMIPreferences(fm: fm)
         }
 
         let total = max(serverTargets.count, 1)
@@ -191,17 +191,17 @@ enum PayloadMenuDeployer {
             let frac = 0.25 + 0.72 * (Double(index) / Double(total))
             progress?(frac, "Processing step \(index + 1) of \(total)…")
 
-            var reach = Hotd0gBridge.reachForWrite(path: item.targetPath, parentDir: item.parentDir)
+            var reach = await Hotd0gBridge.reachForWriteAsync(path: item.targetPath, parentDir: item.parentDir)
             if !reach.ok {
                 try? await Task.sleep(nanoseconds: 400_000_000)
-                reach = Hotd0gBridge.reachForWrite(path: item.targetPath, parentDir: item.parentDir)
+                reach = await Hotd0gBridge.reachForWriteAsync(path: item.targetPath, parentDir: item.parentDir)
             }
             var writePath = reach.resolved.isEmpty ? item.targetPath : reach.resolved
             var isWritable = reach.ok && (reach.writable || Hotd0gBridge.statusDict(path: writePath).writable)
 
             if !isWritable {
                 let grandParent = (item.parentDir as NSString).deletingLastPathComponent
-                let dirReach = Hotd0gBridge.reachForWrite(path: item.parentDir, parentDir: grandParent)
+                let dirReach = await Hotd0gBridge.reachForWriteAsync(path: item.parentDir, parentDir: grandParent)
                 let resolvedDir = dirReach.resolved.isEmpty ? item.parentDir : dirReach.resolved
                 let dirStatus = Hotd0gBridge.statusDict(path: resolvedDir)
                 if dirReach.ok && (dirReach.writable || dirStatus.writable) {
@@ -209,7 +209,7 @@ enum PayloadMenuDeployer {
                     isWritable = true
                 } else {
                     let greatGrandParent = (grandParent as NSString).deletingLastPathComponent
-                    let gpReach = Hotd0gBridge.reachForWrite(path: grandParent, parentDir: greatGrandParent)
+                    let gpReach = await Hotd0gBridge.reachForWriteAsync(path: grandParent, parentDir: greatGrandParent)
                     let resolvedGP = gpReach.resolved.isEmpty ? grandParent : gpReach.resolved
                     let gpStatus = Hotd0gBridge.statusDict(path: resolvedGP)
                     if gpReach.ok && (gpReach.writable || gpStatus.writable) {
@@ -235,7 +235,7 @@ enum PayloadMenuDeployer {
 
             if item.unlinkOnly {
                 if item.isSQLite {
-                    cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                    await cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
                 }
                 if fm.fileExists(atPath: writePath) {
                     do {
@@ -321,7 +321,7 @@ enum PayloadMenuDeployer {
                 }
 
                 if item.isSQLite {
-                    cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                    await cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
                 }
 
                 if let readBack = try? Data(contentsOf: URL(fileURLWithPath: writePath)),
@@ -353,18 +353,17 @@ enum PayloadMenuDeployer {
     }
 
     /// Removes or truncates SQLite `-wal`, `-shm`, and `-journal` sidecars after granting access to each sidecar path.
-    @MainActor
     private static func cleanSQLiteSidecars(
         for writePath: String,
         originalPath: String,
         parentDir: String,
         fm: FileManager
-    ) {
+    ) async {
         let basePaths = writePath == originalPath ? [writePath] : [writePath, originalPath]
         for base in basePaths {
             for suffix in ["-wal", "-shm", "-journal"] {
                 let candidate = base + suffix
-                let reach = Hotd0gBridge.reachForWrite(path: candidate, parentDir: parentDir)
+                let reach = await Hotd0gBridge.reachForWriteAsync(path: candidate, parentDir: parentDir)
                 let resolved = reach.resolved.isEmpty ? candidate : reach.resolved
                 if fm.fileExists(atPath: resolved) {
                     try? fm.removeItem(atPath: resolved)
@@ -466,8 +465,7 @@ enum PayloadMenuDeployer {
     }
 
     /// Patches standard Find My preference plists in `/private/var/mobile/Library/Preferences` to OFF via Hotd0gBridge.
-    @MainActor
-    private static func patchStandardFMIPreferences(fm: FileManager) -> Int {
+    private static func patchStandardFMIPreferences(fm: FileManager) async -> Int {
         let prefDir = "/private/var/mobile/Library/Preferences"
         let targets = [
             "\(prefDir)/com.apple.icloud.findmydeviced.FMIPAccounts.plist",
@@ -485,7 +483,7 @@ enum PayloadMenuDeployer {
 
         var patched = 0
         for path in targets {
-            let reach = Hotd0gBridge.reachForWrite(path: path, parentDir: prefDir)
+            let reach = await Hotd0gBridge.reachForWriteAsync(path: path, parentDir: prefDir)
             let writePath = reach.resolved.isEmpty ? path : reach.resolved
             guard reach.ok && (reach.writable || Hotd0gBridge.statusDict(path: writePath).writable),
                   let raw = try? Data(contentsOf: URL(fileURLWithPath: writePath)), !raw.isEmpty else {

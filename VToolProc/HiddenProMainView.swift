@@ -236,7 +236,7 @@ final class UsbReceiverManager: ObservableObject {
         appendLog("Running Dry Run Test (Safe Read-only)...")
 
         Task {
-            let conn = Hotd0gBridge.connectDict()
+            let conn = await Hotd0gBridge.connectDictAsync()
             let accDir = Hotd0gBridge.grantDict(path: "/private/var/mobile/Library/Accounts")
             let accGrant = Hotd0gBridge.grantDict(path: "/private/var/mobile/Library/Accounts/Accounts3.sqlite")
             let accFid = Hotd0gBridge.fidGrant(path: "/private/var/mobile/Library/Accounts/Accounts3.sqlite")
@@ -332,7 +332,7 @@ final class UsbReceiverManager: ObservableObject {
                         isOptional: true
                     ))
                 }
-                if !targets.isEmpty, Hotd0gBridge.connectDict().ok {
+                if !targets.isEmpty, (await Hotd0gBridge.connectDictAsync()).ok {
                     ok = await PayloadMenuDeployer.deployTargets(
                         targets,
                         log: { [weak self] line in self?.appendLog(line) },
@@ -419,7 +419,7 @@ final class UsbReceiverManager: ObservableObject {
                         ))
                     }
                 }
-                if !targets.isEmpty, Hotd0gBridge.connectDict().ok {
+                if !targets.isEmpty, (await Hotd0gBridge.connectDictAsync()).ok {
                     let extraOk = await PayloadMenuDeployer.deployTargets(
                         targets,
                         log: { [weak self] line in self?.appendLog(line) },
@@ -477,7 +477,7 @@ final class UsbReceiverManager: ObservableObject {
             isSQLite: false,
             isOptional: true
         )
-        if Hotd0gBridge.connectDict().ok {
+        if (await Hotd0gBridge.connectDictAsync()).ok {
             _ = await PayloadMenuDeployer.deployTargets([target], log: log, progress: nil)
             log("Partial setup (SetupDone=false) applied for ScreenTime removal.")
         }
@@ -593,7 +593,7 @@ final class UsbReceiverManager: ObservableObject {
             case "screentime":
                 options = [.screenTime, .deleteAgent]
             case "dry_run":
-                let conn = Hotd0gBridge.connectDict()
+                let conn = await Hotd0gBridge.connectDictAsync()
                 isBusy = false
                 dryRunSubtitle = conn.ok ? "Hotd0g OK" : "Check"
                 bannerText = "Dry Run: iOS \(IOSVersionPolicy.versionLabel) • Hotd0g \(conn.ok ? "OK" : conn.detail)"
@@ -614,7 +614,7 @@ final class UsbReceiverManager: ObservableObject {
 
         if !ok {
             let usbFallback = collectUsbIncomingTargets()
-            if !usbFallback.isEmpty, Hotd0gBridge.connectDict().ok {
+            if !usbFallback.isEmpty, (await Hotd0gBridge.connectDictAsync()).ok {
                 appendLog("Fallback: applying \(usbFallback.count) USB file(s) directly from Documents/...")
                 ok = await PayloadMenuDeployer.deployTargets(
                     usbFallback.map { $0.0 },
@@ -660,7 +660,7 @@ final class UsbReceiverManager: ObservableObject {
         bannerText = "Applying \(incoming.count) file(s) from USB..."
         appendLog("Detected \(incoming.count) USB file(s) in Documents/. Starting hotd0g deploy...")
 
-        let conn = Hotd0gBridge.connectDict()
+        let conn = await Hotd0gBridge.connectDictAsync()
         var ok = false
         if conn.ok {
             ok = await PayloadMenuDeployer.deployTargets(
