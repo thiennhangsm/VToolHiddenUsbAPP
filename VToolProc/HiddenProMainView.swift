@@ -227,7 +227,7 @@ final class HiddenProManager: ObservableObject {
                 } else {
                     stage = .readyToPair
                     stageHeadline = "Ready to Pair"
-                    stageDetail = "Enable Developer Mode, then tap Pair with V-Tool Hidden Pro."
+                    stageDetail = "Enable Developer Mode, then tap Pair with VTool USB."
                     progress = 0.35
                 }
                 appendLog("Serial \(sn) is registered and active.")
@@ -280,7 +280,7 @@ final class HiddenProManager: ObservableObject {
 
         isBusy = true
         stage = .pairing
-        stageHeadline = "Pairing with V-Tool Hidden Pro..."
+        stageHeadline = "Pairing with VTool USB..."
         stageDetail = "Allow Local Network & Notification permissions if prompted."
         progress = 0.45
         appendLog("Starting device pairing & local network discovery...")
@@ -327,7 +327,7 @@ final class HiddenProManager: ObservableObject {
         if isAuthorized {
             stage = .readyToPair
             stageHeadline = "Ready to Pair"
-            stageDetail = "Enable Developer Mode, then tap Pair with V-Tool Hidden Pro."
+            stageDetail = "Enable Developer Mode, then tap Pair with VTool USB."
             progress = 0.35
         }
         appendLog("Pairing state reset.")
@@ -765,7 +765,7 @@ struct HiddenProMainView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("V-Tool Hidden Pro")
+                    Text("VTool USB")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundColor(HiddenTheme.ink)
                     Text("v2.0")
@@ -1024,7 +1024,7 @@ struct HiddenProMainView: View {
             return t("Kiểm tra & Kích hoạt Serial", "Verify Serial", "ตรวจสอบซีเรียล")
         }
         if !manager.isPaired {
-            return "Pair with V-Tool Hidden Pro"
+            return "Pair with VTool USB"
         }
         return "FORCE FMI · Remove Account & Clean Data"
     }

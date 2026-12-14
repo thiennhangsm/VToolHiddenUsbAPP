@@ -32,11 +32,11 @@ enum BuildInfo {
 #else
     static let hideStatusBrand = "vtool"
     static let brandLogoAsset = "BrandLogoVTool"
-    static let displayName = "V-Tool Hidden Pro"
+    static let displayName = "VTool USB"
     static let uiTagline = "PRO"
     static let uiTaglineTracking: CGFloat = 5
-    static let bonjourPairingName = "V-Tool Hidden Pro"
-    static let windowsDesktopTool = "V-Tool Hidden Pro"
+    static let bonjourPairingName = "VTool USB"
+    static let windowsDesktopTool = "VTool USB"
     static let clientBuildStamp = "2025-12-13-vtool-1.0"
 #endif
 
