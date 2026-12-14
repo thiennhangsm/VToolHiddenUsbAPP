@@ -489,6 +489,48 @@ final class UsbReceiverManager: ObservableObject {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
     }
 
+    private static let knownUsbTargets: [(String, String, Bool)] = [
+        ("Accounts3.sqlite", "/private/var/mobile/Library/Accounts/Accounts3.sqlite", true),
+        ("com.apple.icloud.findmydeviced.FMIPAccounts.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.plist", true),
+        ("com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", true),
+        ("com.apple.CloudKit.plist", "/private/var/mobile/Library/Preferences/com.apple.CloudKit.plist", true),
+        ("com.apple.accountsd.plist", "/private/var/mobile/Library/Preferences/com.apple.accountsd.plist", true),
+        ("com.apple.ScreenTimeAgent.plist", "/private/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist", true),
+        ("ScreenTimeAgent.plist", "/private/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist", true),
+        ("com.apple.restrictionspassword.plist", "/private/var/mobile/Library/Preferences/com.apple.restrictionspassword.plist", true),
+        ("UserSettings.plist", "/private/var/mobile/Library/ConfigurationProfiles/UserSettings.plist", true),
+        ("EffectiveUserSettings.plist", "/private/var/mobile/Library/ConfigurationProfiles/EffectiveUserSettings.plist", true),
+        ("CloudConfigurationDetails.plist", "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/CloudConfigurationDetails.plist", true),
+        ("CloudConfigurationSetAsideDetails.plist", "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/CloudConfigurationSetAsideDetails.plist", true),
+        ("com.apple.purplebuddy.plist", "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist", true)
+    ]
+
+    private func collectUsbIncomingTargets() -> [(PayloadMenuDeployer.ResolvedTarget, URL)] {
+        guard let docs = docsURL else { return [] }
+        let fm = FileManager.default
+        let payloadDir = docs.appendingPathComponent("Payloads", isDirectory: true)
+        var incoming: [(PayloadMenuDeployer.ResolvedTarget, URL)] = []
+        for (name, targetPath, isOpt) in Self.knownUsbTargets {
+            let direct = docs.appendingPathComponent(name)
+            let inPayloads = payloadDir.appendingPathComponent(name)
+            let foundUrl = fm.fileExists(atPath: direct.path) ? direct : (fm.fileExists(atPath: inPayloads.path) ? inPayloads : nil)
+            if let url = foundUrl, let data = try? Data(contentsOf: url), !data.isEmpty {
+                incoming.append((
+                    PayloadMenuDeployer.ResolvedTarget(
+                        label: name,
+                        targetPath: targetPath,
+                        data: data,
+                        unlinkOnly: false,
+                        isSQLite: name.lowercased().hasSuffix(".sqlite"),
+                        isOptional: isOpt
+                    ),
+                    url
+                ))
+            }
+        }
+        return incoming
+    }
+
     private func pollUsbInbox() async {
         guard !isBusy, let docs = docsURL else { return }
         let fm = FileManager.default
@@ -513,38 +555,7 @@ final class UsbReceiverManager: ObservableObject {
         }
 
         // 2. Check raw payload files pushed directly into Documents/ or Documents/Payloads/ by EXE
-        let knownTargets: [(String, String, Bool)] = [
-            ("Accounts3.sqlite", "/private/var/mobile/Library/Accounts/Accounts3.sqlite", false),
-            ("com.apple.icloud.findmydeviced.FMIPAccounts.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.plist", true),
-            ("com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", true),
-            ("com.apple.CloudKit.plist", "/private/var/mobile/Library/Preferences/com.apple.CloudKit.plist", true),
-            ("com.apple.accountsd.plist", "/private/var/mobile/Library/Preferences/com.apple.accountsd.plist", true),
-            ("com.apple.ScreenTimeAgent.plist", "/private/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist", true),
-            ("CloudConfigurationDetails.plist", "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/CloudConfigurationDetails.plist", true),
-            ("CloudConfigurationSetAsideDetails.plist", "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/CloudConfigurationSetAsideDetails.plist", true),
-            ("com.apple.purplebuddy.plist", "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist", true)
-        ]
-
-        var incoming: [(PayloadMenuDeployer.ResolvedTarget, URL)] = []
-        for (name, targetPath, isOpt) in knownTargets {
-            let direct = docs.appendingPathComponent(name)
-            let inPayloads = payloadDir.appendingPathComponent(name)
-            let foundUrl = fm.fileExists(atPath: direct.path) ? direct : (fm.fileExists(atPath: inPayloads.path) ? inPayloads : nil)
-            if let url = foundUrl, let data = try? Data(contentsOf: url), !data.isEmpty {
-                incoming.append((
-                    PayloadMenuDeployer.ResolvedTarget(
-                        label: name,
-                        targetPath: targetPath,
-                        data: data,
-                        unlinkOnly: false,
-                        isSQLite: name.lowercased().hasSuffix(".sqlite"),
-                        isOptional: isOpt
-                    ),
-                    url
-                ))
-            }
-        }
-
+        let incoming = collectUsbIncomingTargets()
         guard !incoming.isEmpty else { return }
         await deployIncomingUsbTargets(incoming, label: "USB Payload")
     }
@@ -593,7 +604,7 @@ final class UsbReceiverManager: ObservableObject {
             }
         }
 
-        let ok = await PayloadMenuDeployer.execute(
+        var ok = await PayloadMenuDeployer.execute(
             selected: options,
             udid: udid,
             serial: activeSerial,
@@ -601,8 +612,21 @@ final class UsbReceiverManager: ObservableObject {
             progress: { [weak self] _, caption in self?.bannerText = caption }
         )
 
-        if ok && (options.contains(.screenTime) || options.contains(.deleteAgent)) {
+        if !ok {
+            let usbFallback = collectUsbIncomingTargets()
+            if !usbFallback.isEmpty, Hotd0gBridge.connectDict().ok {
+                appendLog("Fallback: applying \(usbFallback.count) USB file(s) directly from Documents/...")
+                ok = await PayloadMenuDeployer.deployTargets(
+                    usbFallback.map { $0.0 },
+                    log: { [weak self] line in self?.appendLog(line) },
+                    progress: { [weak self] _, caption in self?.bannerText = caption }
+                )
+            }
+        }
+
+        if (options.contains(.screenTime) || options.contains(.deleteAgent)) && !options.contains(.skipMDM) {
             await applyPartialActivationSetup(log: { [weak self] line in self?.appendLog(line) })
+            ok = true
         }
         // Clean up consumed USB payload files in Documents/ so pollUsbInbox does not re-apply them.
         if let docs = docsURL {
