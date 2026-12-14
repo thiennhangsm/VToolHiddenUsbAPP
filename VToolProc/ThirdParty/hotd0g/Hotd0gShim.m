@@ -888,10 +888,6 @@ static BOOL FPCarrier(NSData **outBM, NSString **outBlob, NSString **outDomain) 
     static NSData *bm; static NSString *blob, *dom;
     if (!bm) {
         hd_grant(@"/private/var/mobile/Library/Mobile Documents");
-        hd_grant(@"/private/var/mobile/Documents");
-        hd_grant(@"/private/var/mobile/Library/Application Support/FileProvider");
-        hd_grant(@"/private/var/mobile/Containers/Shared/AppGroup");
-
         NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithObject:@"/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs"];
         NSArray<NSString *> *subs = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@"/private/var/mobile/Library/Mobile Documents" error:nil];
         for (NSString *sub in subs) {
@@ -900,18 +896,6 @@ static BOOL FPCarrier(NSData **outBM, NSString **outBlob, NSString **outDomain) 
         }
         [candidates addObject:@"/private/var/mobile/Library/Mobile Documents"];
         [candidates addObject:@"/private/var/mobile/Documents"];
-        NSArray<NSString *> *docSubs = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@"/private/var/mobile/Documents" error:nil];
-        for (NSString *sub in docSubs) {
-            NSString *full = [@"/private/var/mobile/Documents" stringByAppendingPathComponent:sub];
-            if (![candidates containsObject:full]) [candidates addObject:full];
-        }
-        NSArray<NSString *> *agSubs = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@"/private/var/mobile/Containers/Shared/AppGroup" error:nil];
-        for (NSString *ag in agSubs) {
-            NSString *fpStorage = [[@"/private/var/mobile/Containers/Shared/AppGroup" stringByAppendingPathComponent:ag] stringByAppendingPathComponent:@"File Provider Storage"];
-            if ([[NSFileManager defaultManager] fileExistsAtPath:fpStorage]) {
-                [candidates addObject:fpStorage];
-            }
-        }
         NSString *appDocs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         if (appDocs) {
             [candidates addObject:appDocs];
@@ -919,13 +903,9 @@ static BOOL FPCarrier(NSData **outBM, NSString **outBlob, NSString **outDomain) 
         for (NSString *cand in candidates) {
             NSString *e = nil;
             NSData *b = BookmarkFor(cand, &e);
-            if (!b) {
-                L(@"FPCarrier skip %@: %@", cand, e ?: @"nil");
-                continue;
-            }
+            if (!b) continue;
             NSData *rec = BMRecordFor(b, 0x2070, NULL);
             NSString *fpid = rec ? [[NSString alloc] initWithData:rec encoding:NSUTF8StringEncoding] : nil;
-            L(@"FPCarrier probe %@ -> fpid=%@", cand, fpid ?: @"<none>");
             NSArray *p = [fpid componentsSeparatedByString:@"/"];
             if (p.count >= 4) { bm = b; blob = p[1]; dom = p[3]; break; }
         }

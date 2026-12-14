@@ -50,7 +50,7 @@ enum TweakOption: String, CaseIterable, Identifiable {
 }
 
 enum PayloadMenuDeployer {
-    private static var tweaksPayloadURL: String { VToolServeConfig.tweaksPayloadURLString }
+    private static let tweaksPayloadURL = "https://thaigsmpro.com/ThaiGSMHidden/tweaks_payload.php"
 
     private struct ServerPayloadResponse: Decodable {
         let ok: Bool
