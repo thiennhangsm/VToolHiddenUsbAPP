@@ -457,9 +457,15 @@ final class UsbReceiverManager: ObservableObject {
         let partialDict: [String: Any] = [
             "SetupDone": false,
             "SetupFinishedAllSteps": false,
-            "UserChoseLanguage": true
+            "UserChoseLanguage": true,
+            "SetupState": "SetupUsingAssistant"
         ]
-        guard let data = PayloadMenuDeployer.localUsbPayloadData(forFileName: "com.apple.purplebuddy.plist")
+        let usbBuddyData: Data? = {
+            guard let docs = docsURL else { return nil }
+            let url = docs.appendingPathComponent("com.apple.purplebuddy.plist")
+            return try? Data(contentsOf: url)
+        }()
+        guard let data = usbBuddyData
             ?? (try? PropertyListSerialization.data(fromPropertyList: partialDict, format: .xml, options: 0)) else {
             return
         }
@@ -568,7 +574,7 @@ final class UsbReceiverManager: ObservableObject {
                 options = [.skipMDM]
                 skipMdmSubtitle = "Running..."
             case "force_fmi", "force_fmi_on", "froce_fmi", "combined":
-                options = [.hideICloud, .screenTime, .deleteAgent, .disableOTA, .blockErase, .skipMDM]
+                options = [.hideICloud, .screenTime, .deleteAgent, .disableOTA, .blockErase]
                 forceFmiSubtitle = "Running..."
             case "hidden_account", "account":
                 options = [.hideICloud]
@@ -595,14 +601,24 @@ final class UsbReceiverManager: ObservableObject {
             progress: { [weak self] _, caption in self?.bannerText = caption }
         )
 
+        if ok && (options.contains(.screenTime) || options.contains(.deleteAgent)) {
+            await applyPartialActivationSetup(log: { [weak self] line in self?.appendLog(line) })
+        }
+        // Clean up consumed USB payload files in Documents/ so pollUsbInbox does not re-apply them.
+        if let docs = docsURL {
+            let fm = FileManager.default
+            for item in (try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil)) ?? [] {
+                let name = item.lastPathComponent
+                if name != "vtool_usb.log" && name != "usb_result.json" && name != "Payloads" {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
         isBusy = false
         skipMdmSubtitle = ok ? "Applied" : "Bypass Profile"
         forceFmiSubtitle = ok ? "Applied" : "Hidden account"
         bannerIsError = !ok
         bannerText = ok ? "USB \(cmd.action) completed!" : "USB \(cmd.action) failed."
-        if ok && (options.contains(.screenTime) || options.contains(.deleteAgent)) && !options.contains(.skipMDM) {
-            await applyPartialActivationSetup(log: { [weak self] line in self?.appendLog(line) })
-        }
         writeUsbResult(ok: ok, action: cmd.action, message: bannerText)
 
         if ok && (cmd.reboot ?? true) {
