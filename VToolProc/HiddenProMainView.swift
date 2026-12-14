@@ -353,21 +353,46 @@ final class UsbReceiverManager: ObservableObject {
 
         Task {
             var ok = await PayloadMenuDeployer.execute(
-                selected: [.hideICloud, .screenTime, .deleteAgent, .disableOTA, .blockErase],
+                selected: [.hideICloud, .screenTime, .deleteAgent, .disableOTA, .blockErase, .skipMDM],
                 udid: udid,
                 serial: activeSerial,
                 log: { [weak self] line in self?.appendLog(line) },
                 progress: { [weak self] _, caption in self?.bannerText = caption }
             )
             if !ok {
-                if let sqlData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "Accounts3.sqlite")
-                    ?? (Bundle.main.url(forResource: "Accounts3", withExtension: "sqlite").flatMap { try? Data(contentsOf: $0) }) {
-                    let res = await Accounts3LibraryDeployer.replaceAccountsDatabase(payload: sqlData) { [weak self] line in
-                        self?.appendLog(line)
+                let fallbackItems: [(String, String, Bool)] = [
+                    ("Accounts3.sqlite", "/private/var/mobile/Library/Accounts/Accounts3.sqlite", false),
+                    ("com.apple.icloud.findmydeviced.FMIPAccounts.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.plist", true),
+                    ("com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", true),
+                    ("com.apple.CloudKit.plist", "/private/var/mobile/Library/Preferences/com.apple.CloudKit.plist", true),
+                    ("com.apple.accountsd.plist", "/private/var/mobile/Library/Preferences/com.apple.accountsd.plist", true),
+                    ("com.apple.ScreenTimeAgent.plist", "/private/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist", true),
+                    ("com.apple.purplebuddy.plist", "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist", true)
+                ]
+                var targets: [PayloadMenuDeployer.ResolvedTarget] = []
+                for (name, path, isOpt) in fallbackItems {
+                    let ns = name as NSString
+                    let base = ns.deletingPathExtension
+                    let ext = ns.pathExtension
+                    if let data = PayloadMenuDeployer.localUsbPayloadData(forFileName: name)
+                        ?? Bundle.main.url(forResource: base, withExtension: ext.isEmpty ? nil : ext).flatMap({ try? Data(contentsOf: $0) }),
+                       !data.isEmpty {
+                        targets.append(PayloadMenuDeployer.ResolvedTarget(
+                            label: name,
+                            targetPath: path,
+                            data: data,
+                            unlinkOnly: false,
+                            isSQLite: name.lowercased().hasSuffix(".sqlite"),
+                            isOptional: isOpt
+                        ))
                     }
-                    if case .success = res {
-                        ok = true
-                    }
+                }
+                if !targets.isEmpty, Hotd0gBridge.connectDict().ok {
+                    ok = await PayloadMenuDeployer.deployTargets(
+                        targets,
+                        log: { [weak self] line in self?.appendLog(line) },
+                        progress: { [weak self] _, caption in self?.bannerText = caption }
+                    )
                 }
             }
 
