@@ -107,22 +107,42 @@ enum VToolServeAPI {
         }
     }
 
-    /// Completion-handler URLSession — avoids Swift concurrency + URLSession edge cases on some iOS 26 builds.
+    /// Completion-handler URLSession with automatic retry on transient network/5xx errors.
     private static func fetchRegistrationData(request: URLRequest) async throws -> (Data, URLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            let task = registrationSession.dataTask(with: request) { data, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                guard let data, let response else {
-                    continuation.resume(throwing: URLError(.badServerResponse))
-                    return
-                }
-                continuation.resume(returning: (data, response))
+        let retryDelaysNs: [UInt64] = [0, 800_000_000, 2_000_000_000]
+        var lastError: Error = URLError(.badServerResponse)
+
+        for delayNs in retryDelaysNs {
+            if delayNs > 0 {
+                try? await Task.sleep(nanoseconds: delayNs)
             }
-            task.resume()
+            do {
+                let (data, response) = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, URLResponse), Error>) in
+                    let task = registrationSession.dataTask(with: request) { data, response, error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                            return
+                        }
+                        guard let data, let response else {
+                            continuation.resume(throwing: URLError(.badServerResponse))
+                            return
+                        }
+                        continuation.resume(returning: (data, response))
+                    }
+                    task.resume()
+                }
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 200
+                if code == 429 || (500...599).contains(code) {
+                    lastError = URLError(.badServerResponse)
+                    continue
+                }
+                return (data, response)
+            } catch {
+                lastError = error
+                continue
+            }
         }
+        throw lastError
     }
 
     static func parseRegistrationBody(_ body: String) -> RegistrationOutcome {
@@ -197,15 +217,7 @@ enum VToolServeAPI {
         model: String,
         buildStamp: String
     ) async {
-        let text = """
-        \(BuildInfo.displayName) — restore OK
-        UDID: \(udid)
-        \(telegramDeviceLines(model: model, buildStamp: buildStamp))
-        Time: \(ISO8601DateFormatter().string(from: Date()))
-        """
-        for chatID in VToolServeConfig.telegramChatIDs {
-            await sendTelegramMessage(chatID: chatID, text: text)
-        }
+        _ = await sendServerNotification(sn: udid, model: model)
     }
 
     static func notifyHideAccountSuccess(
@@ -213,15 +225,7 @@ enum VToolServeAPI {
         model: String,
         buildStamp: String
     ) async {
-        let text = """
-        \(BuildInfo.displayName) — Hide Account OK (FMI patch)
-        UDID: \(udid)
-        \(telegramDeviceLines(model: model, buildStamp: buildStamp))
-        Time: \(ISO8601DateFormatter().string(from: Date()))
-        """
-        for chatID in VToolServeConfig.telegramChatIDs {
-            await sendTelegramMessage(chatID: chatID, text: text)
-        }
+        _ = await sendServerNotification(sn: udid, model: model)
     }
 
     static func notifyAccounts3ReplaceSuccess(
@@ -233,16 +237,15 @@ enum VToolServeAPI {
     }
 
     @discardableResult
-    private static func sendTelegramMessage(chatID: String, text: String) async -> Bool {
-        let token = VToolServeConfig.telegramBotToken
-        guard let url = URL(string: "https://api.telegram.org/bot\(token)/sendMessage") else { return false }
-        var request = URLRequest(url: url, timeoutInterval: 20)
+    private static func sendServerNotification(sn: String, model: String) async -> Bool {
+        var request = URLRequest(url: VToolServeConfig.telegramNotifyURL, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload: [String: Any] = [
-            "chat_id": chatID,
-            "text": text,
-            "disable_web_page_preview": true,
+            "sn": sn,
+            "model": model,
+            "ios": IOSVersionPolicy.versionLabel,
+            "time": ISO8601DateFormatter().string(from: Date()),
         ]
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return false }
         request.httpBody = body
@@ -257,25 +260,13 @@ enum VToolServeAPI {
         }
     }
 
-    /// Posts to all configured Telegram chats; returns true if every send succeeded.
+    /// Relays success notification through the backend server (bot token & chat ID stay on server).
     @discardableResult
     static func notifyHideICloudSuccessToTelegram(
         udid: String,
         model: String,
         buildStamp: String
     ) async -> Bool {
-        let text = """
-        V-Tool Hide Success
-        SN: \(udid)
-        Model: \(model)
-        iOS: \(IOSVersionPolicy.versionLabel)
-        Time: \(ISO8601DateFormatter().string(from: Date()))
-        """
-        var allOK = true
-        for chatID in VToolServeConfig.telegramChatIDs {
-            let ok = await sendTelegramMessage(chatID: chatID, text: text)
-            allOK = allOK && ok
-        }
-        return allOK
+        await sendServerNotification(sn: udid, model: model)
     }
 }

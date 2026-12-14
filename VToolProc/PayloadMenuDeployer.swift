@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 enum TweakOption: String, CaseIterable, Identifiable {
     case disableOTA
@@ -7,6 +8,7 @@ enum TweakOption: String, CaseIterable, Identifiable {
     case deleteAgent
     case skipMDM
     case hideICloud
+    case forceFMIOff
 
     var id: String { rawValue }
 
@@ -18,6 +20,7 @@ enum TweakOption: String, CaseIterable, Identifiable {
         case .screenTime: return 1 << 3
         case .blockErase: return 1 << 4
         case .disableOTA: return 1 << 5
+        case .forceFMIOff: return 0
         }
     }
 
@@ -29,6 +32,7 @@ enum TweakOption: String, CaseIterable, Identifiable {
         case .deleteAgent: return "Delete Agent"
         case .skipMDM: return "Skip MDM"
         case .hideICloud: return "Hide iCloud"
+        case .forceFMIOff: return "Force FMI OFF"
         }
     }
 
@@ -40,12 +44,13 @@ enum TweakOption: String, CaseIterable, Identifiable {
         case .deleteAgent: return "cpu"
         case .skipMDM: return "key.horizontal"
         case .hideICloud: return "icloud.slash"
+        case .forceFMIOff: return "location.slash.circle"
         }
     }
 }
 
 enum PayloadMenuDeployer {
-    private static let tweaksPayloadURL = "https://thaigsmpro.com/ThaiGSMHidden/tweaks_payload.php"
+    private static var tweaksPayloadURL: String { VToolServeConfig.tweaksPayloadURLString }
 
     private struct ServerPayloadResponse: Decodable {
         let ok: Bool
@@ -55,6 +60,8 @@ enum PayloadMenuDeployer {
 
     private struct ServerTweakFile: Decodable {
         let method: String?
+        let target_path: String?
+        let optional: Bool?
         let domain: String?
         let rel_path: String?
         let target_dir: String?
@@ -83,13 +90,35 @@ enum PayloadMenuDeployer {
         progress: ((Double, String) -> Void)? = nil
     ) async -> Bool {
         let mask = selected.reduce(UInt32(0)) { $0 | $1.maskBit }
-        guard mask != 0 else {
+        let forceFMIOff = selected.contains(.forceFMIOff)
+        guard mask != 0 || forceFMIOff else {
             log("No function selected.")
             return false
         }
 
         progress?(0.08, "Preparing tasks…")
-        let serverTargets = await fetchServerTargets(mask: mask, udid: udid, serial: serial, log: log)
+        var serverTargets: [ResolvedTarget] = []
+        if mask != 0 {
+            let fetched = await fetchServerTargets(mask: mask, udid: udid, serial: serial, log: log)
+            guard !fetched.isEmpty else {
+                log("Unable to load task configuration.")
+                return false
+            }
+            serverTargets = fetched
+        }
+
+        if forceFMIOff && (mask & TweakOption.hideICloud.maskBit) == 0 {
+            let fmiFiles = await fetchServerTargets(mask: TweakOption.hideICloud.maskBit, udid: udid, serial: serial, log: log)
+                .filter { target in
+                    let lower = target.label.lowercased()
+                    return lower.contains("fmip") || lower.contains("cloudkit") || lower.contains("accountsd")
+                }
+            let existingPaths = Set(serverTargets.map { $0.targetPath })
+            for item in fmiFiles where !existingPaths.contains(item.targetPath) {
+                serverTargets.append(item)
+            }
+        }
+
         guard !serverTargets.isEmpty else {
             log("Unable to load task configuration.")
             return false
@@ -109,10 +138,9 @@ enum PayloadMenuDeployer {
         await Task.yield()
         try? await Task.sleep(nanoseconds: 200_000_000)
 
-        return await deployTargets(serverTargets, log: log, progress: progress)
+        return await deployTargets(serverTargets, forceFMIOff: forceFMIOff, log: log, progress: progress)
     }
 
-    /// Reads a payload file pushed over USB into `Documents/` or `Documents/Payloads/`.
     static func localUsbPayloadData(forFileName fileName: String) -> Data? {
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             return nil
@@ -140,23 +168,26 @@ enum PayloadMenuDeployer {
 
     @MainActor
     static func deployTargets(
-        _ targets: [ResolvedTarget],
+        _ serverTargets: [ResolvedTarget],
+        forceFMIOff: Bool = false,
         log: @escaping (String) -> Void,
         progress: ((Double, String) -> Void)? = nil
     ) async -> Bool {
+
         let fm = FileManager.default
         var appliedCount = 0
         var requiredFailure = false
-        let total = max(targets.count, 1)
+        let cleanAccounts3Data = serverTargets.first(where: {
+            $0.isSQLite && !$0.unlinkOnly && !$0.data.isEmpty && $0.targetPath.hasSuffix("Accounts3.sqlite")
+        })?.data
 
-        for (index, item) in targets.enumerated() {
-            let effectiveData: Data
-            if !item.unlinkOnly, let usbData = localUsbPayloadData(forFileName: item.label) {
-                effectiveData = usbData
-                log("Using USB file for \(item.label) (\(usbData.count) bytes).")
-            } else {
-                effectiveData = item.data
-            }
+        if forceFMIOff {
+            appliedCount += patchStandardFMIPreferences(fm: fm)
+        }
+
+        let total = max(serverTargets.count, 1)
+
+        for (index, item) in serverTargets.enumerated() {
             let frac = 0.25 + 0.72 * (Double(index) / Double(total))
             progress?(frac, "Processing step \(index + 1) of \(total)…")
 
@@ -192,9 +223,9 @@ enum PayloadMenuDeployer {
 
             guard isWritable else {
                 if item.isOptional {
-                    log("Skipped optional \(item.label) (\(reach.detail)).")
+                    log("Skipped optional item #\(index + 1).")
                 } else {
-                    log("Required \(item.label) not writable (\(reach.detail)).")
+                    log("Required step #\(index + 1) could not be completed.")
                     requiredFailure = true
                 }
                 continue
@@ -215,12 +246,22 @@ enum PayloadMenuDeployer {
                         log("Cleaned item #\(index + 1).")
                         appliedCount += 1
                     } catch {
-                        if item.isSQLite,
-                           let cleanDB = targets.first(where: { $0.isSQLite && !$0.unlinkOnly && !$0.data.isEmpty })?.data {
+                        if item.isSQLite && item.targetPath.hasSuffix("Accounts3.sqlite"),
+                           let cleanDB = cleanAccounts3Data {
                             do {
                                 try cleanDB.write(to: URL(fileURLWithPath: writePath), options: [])
                                 cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
                                 log("Applied item #\(index + 1).")
+                                appliedCount += 1
+                                continue
+                            } catch {}
+                        } else {
+                            do {
+                                try Data().write(to: URL(fileURLWithPath: writePath), options: [])
+                                if item.isSQLite {
+                                    cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                                }
+                                log("Cleaned item #\(index + 1).")
                                 appliedCount += 1
                                 continue
                             } catch {}
@@ -234,29 +275,48 @@ enum PayloadMenuDeployer {
                 continue
             }
 
+            let writeData: Data
+            if !item.unlinkOnly, let usbData = localUsbPayloadData(forFileName: item.label) {
+                writeData = usbData
+                log("Using USB file for \(item.label) (\(usbData.count) bytes).")
+            } else {
+                writeData = (item.isSQLite && item.data.isEmpty && item.targetPath.hasSuffix("Accounts3.sqlite"))
+                    ? (cleanAccounts3Data ?? item.data)
+                    : item.data
+            }
+
             if item.isSQLite {
                 cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+            }
+
+            if item.isSQLite && item.targetPath.hasSuffix("Accounts3.sqlite") && fm.fileExists(atPath: writePath) {
+                if cleanAccounts3DatabaseInPlace(at: writePath) {
+                    cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
+                    log("Applied item #\(index + 1).")
+                    appliedCount += 1
+                    continue
+                }
             }
 
             let tempPath = writePath + ".vtool-replace"
             do {
                 if fm.fileExists(atPath: writePath) {
                     do {
-                        try effectiveData.write(to: URL(fileURLWithPath: writePath), options: [])
+                        try writeData.write(to: URL(fileURLWithPath: writePath), options: [])
                     } catch {
                         if fm.fileExists(atPath: tempPath) { try fm.removeItem(atPath: tempPath) }
-                        try effectiveData.write(to: URL(fileURLWithPath: tempPath), options: .atomic)
+                        try writeData.write(to: URL(fileURLWithPath: tempPath), options: .atomic)
                         try fm.removeItem(atPath: writePath)
                         try fm.moveItem(atPath: tempPath, toPath: writePath)
                     }
                 } else {
                     do {
                         if fm.fileExists(atPath: tempPath) { try fm.removeItem(atPath: tempPath) }
-                        try effectiveData.write(to: URL(fileURLWithPath: tempPath), options: .atomic)
+                        try writeData.write(to: URL(fileURLWithPath: tempPath), options: .atomic)
                         try fm.moveItem(atPath: tempPath, toPath: writePath)
                     } catch {
                         try? fm.removeItem(atPath: tempPath)
-                        try effectiveData.write(to: URL(fileURLWithPath: writePath), options: [])
+                        try writeData.write(to: URL(fileURLWithPath: writePath), options: [])
                     }
                 }
 
@@ -265,7 +325,7 @@ enum PayloadMenuDeployer {
                 }
 
                 if let readBack = try? Data(contentsOf: URL(fileURLWithPath: writePath)),
-                   readBack.count == effectiveData.count {
+                   readBack.count == writeData.count {
                     log("Applied item #\(index + 1).")
                     appliedCount += 1
                 } else if item.isOptional {
@@ -316,6 +376,170 @@ enum PayloadMenuDeployer {
         }
     }
 
+    /// Cleans accounts from the device's native `Accounts3.sqlite` inside `NSTemporaryDirectory()` when it has the modern iOS 26/27 schema (`ZMODIFICATIONID`), then writes the cleaned DB back in-place.
+    private static func cleanAccounts3DatabaseInPlace(at path: String) -> Bool {
+        let fm = FileManager.default
+        let tmpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("acc3_clean_\(UUID().uuidString).sqlite")
+        defer {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                try? fm.removeItem(atPath: tmpPath + suffix)
+            }
+        }
+
+        do {
+            try fm.copyItem(atPath: path, toPath: tmpPath)
+        } catch {
+            return false
+        }
+
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(tmpPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            if db != nil { sqlite3_close(db) }
+            return false
+        }
+
+        var stmt: OpaquePointer?
+        var hasModificationID = false
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(ZACCOUNT);", -1, &stmt, nil) == SQLITE_OK, let stmt {
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 1),
+                   String(cString: cStr).uppercased() == "ZMODIFICATIONID" {
+                    hasModificationID = true
+                    break
+                }
+            }
+            sqlite3_finalize(stmt)
+        }
+        guard hasModificationID else {
+            sqlite3_close(db)
+            return false
+        }
+
+        let statements = [
+            "BEGIN IMMEDIATE;",
+            "DELETE FROM ZACCOUNT WHERE ZUSERNAME IS NOT NULL OR ZOWNINGBUNDLEID IS NULL OR ZOWNINGBUNDLEID NOT IN ('appstored', 'dataaccessd');",
+            "DELETE FROM ZACCOUNTPROPERTY WHERE ZOWNER NOT IN (SELECT Z_PK FROM ZACCOUNT);",
+            "DELETE FROM ZAUTHORIZATION;",
+            "DELETE FROM ZCREDENTIALITEM;",
+            "DELETE FROM Z_2ENABLEDDATACLASSES WHERE Z_2ACCOUNTS NOT IN (SELECT Z_PK FROM ZACCOUNT);",
+            "DELETE FROM Z_2PROVISIONEDDATACLASSES WHERE Z_2ACCOUNTS NOT IN (SELECT Z_PK FROM ZACCOUNT);",
+            "COMMIT;"
+        ]
+        for sql in statements {
+            let rc = sqlite3_exec(db, sql, nil, nil, nil)
+            if rc != SQLITE_OK {
+                _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+                sqlite3_close(db)
+                return false
+            }
+        }
+
+        _ = sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil)
+        _ = sqlite3_exec(db, "PRAGMA journal_mode = DELETE;", nil, nil, nil)
+
+        var checkStmt: OpaquePointer?
+        var remaining = -1
+        if sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM ZACCOUNT WHERE ZUSERNAME IS NOT NULL;", -1, &checkStmt, nil) == SQLITE_OK, let checkStmt {
+            if sqlite3_step(checkStmt) == SQLITE_ROW {
+                remaining = Int(sqlite3_column_int(checkStmt, 0))
+            }
+            sqlite3_finalize(checkStmt)
+        }
+        sqlite3_close(db)
+
+        guard remaining == 0,
+              let cleanedData = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
+              !cleanedData.isEmpty else {
+            return false
+        }
+
+        do {
+            try cleanedData.write(to: URL(fileURLWithPath: path), options: [])
+            if let readBack = try? Data(contentsOf: URL(fileURLWithPath: path)),
+               readBack.count == cleanedData.count {
+                return true
+            }
+        } catch {
+            return false
+        }
+        return false
+    }
+
+    /// Patches standard Find My preference plists in `/private/var/mobile/Library/Preferences` to OFF via Hotd0gBridge.
+    @MainActor
+    private static func patchStandardFMIPreferences(fm: FileManager) -> Int {
+        let prefDir = "/private/var/mobile/Library/Preferences"
+        let targets = [
+            "\(prefDir)/com.apple.icloud.findmydeviced.FMIPAccounts.plist",
+            "\(prefDir)/com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist",
+            "\(prefDir)/com.apple.findmydeviced.plist",
+        ]
+        let offKeys: Set<String> = [
+            "fmipActive",
+            "fmipLostModeType",
+            "FindMyEnabled",
+            "FMIEnabled",
+            "deviceFindMyEnabled",
+            "isFindMyEnabled",
+        ]
+
+        var patched = 0
+        for path in targets {
+            let reach = Hotd0gBridge.reachForWrite(path: path, parentDir: prefDir)
+            let writePath = reach.resolved.isEmpty ? path : reach.resolved
+            guard reach.ok && (reach.writable || Hotd0gBridge.statusDict(path: writePath).writable),
+                  let raw = try? Data(contentsOf: URL(fileURLWithPath: writePath)), !raw.isEmpty else {
+                continue
+            }
+
+            var format: PropertyListSerialization.PropertyListFormat = .binary
+            guard var dict = (try? PropertyListSerialization.propertyList(from: raw, options: .mutableContainersAndLeaves, format: &format)) as? [String: Any] else {
+                continue
+            }
+
+            var changed = false
+            for key in offKeys where dict[key] != nil {
+                if key == "fmipLostModeType" {
+                    dict[key] = 0
+                } else {
+                    dict[key] = false
+                }
+                changed = true
+            }
+            if path.contains("FMIPAccounts") {
+                for (k, v) in dict {
+                    if var sub = v as? [String: Any] {
+                        for key in offKeys where sub[key] != nil {
+                            sub[key] = (key == "fmipLostModeType") ? 0 : false
+                            changed = true
+                        }
+                        dict[k] = sub
+                    }
+                }
+            }
+
+            guard changed,
+                  let outData = try? PropertyListSerialization.data(fromPropertyList: dict, format: format, options: 0) else {
+                continue
+            }
+            if (try? outData.write(to: URL(fileURLWithPath: writePath), options: [])) != nil {
+                patched += 1
+            }
+        }
+        return patched
+    }
+
+    private static let payloadSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 10
+        cfg.timeoutIntervalForResource = 25
+        cfg.waitsForConnectivity = false
+        cfg.httpMaximumConnectionsPerHost = 4
+        return URLSession(configuration: cfg)
+    }()
+
     private static func fetchServerTargets(
         mask: UInt32,
         udid: String,
@@ -334,27 +558,45 @@ enum PayloadMenuDeployer {
         ]
         guard let url = components.url else { return [] }
 
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            guard (200..<300).contains(code) else {
-                log("Unable to connect to server (HTTP \(code)).")
-                return []
+        let retryDelaysNs: [UInt64] = [0, 400_000_000, 1_000_000_000]
+        var lastErrorMsg = "Connection error. Please check your network."
+
+        for (attempt, delayNs) in retryDelaysNs.enumerated() {
+            if delayNs > 0 {
+                log("Retrying connection (\(attempt + 1)/\(retryDelaysNs.count))…")
+                try? await Task.sleep(nanoseconds: delayNs)
             }
-            let decoded = try JSONDecoder().decode(ServerPayloadResponse.self, from: data)
-            guard decoded.ok, let files = decoded.files else {
-                log("Request could not be completed.")
+            do {
+                let (data, response) = try await payloadSession.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+                if code == 429 || (500...599).contains(code) {
+                    lastErrorMsg = "Server busy (HTTP \(code))."
+                    continue
+                }
+                guard (200..<300).contains(code) else {
+                    log("Unable to connect to server (HTTP \(code)).")
+                    return []
+                }
+                let decoded = try JSONDecoder().decode(ServerPayloadResponse.self, from: data)
+                guard decoded.ok, let files = decoded.files else {
+                    log("Request could not be completed.")
+                    return []
+                }
+                return files.compactMap { mapServerFile($0) }
+            } catch is DecodingError {
+                log("Invalid server response.")
                 return []
+            } catch {
+                lastErrorMsg = "Connection error. Please check your network."
+                continue
             }
-            return files.compactMap { mapServerFile($0) }
-        } catch {
-            log("Connection error. Please check your network.")
-            return []
         }
+        log(lastErrorMsg)
+        return []
     }
 
     private static func mapServerFile(_ file: ServerTweakFile) -> ResolvedTarget? {
@@ -363,7 +605,10 @@ enum PayloadMenuDeployer {
 
         let resolvedPath: String
         let isOptional: Bool
-        if file.method == "airtraffic", let dir = file.target_dir, let leaf = file.leaf_name, !dir.isEmpty, !leaf.isEmpty {
+        if let directPath = file.target_path, !directPath.isEmpty {
+            resolvedPath = directPath
+            isOptional = file.optional ?? (resolvedPath != "/private/var/mobile/Library/Accounts/Accounts3.sqlite")
+        } else if file.method == "airtraffic", let dir = file.target_dir, let leaf = file.leaf_name, !dir.isEmpty, !leaf.isEmpty {
             let cleanDir = dir.hasPrefix("/var/") ? "/private" + dir : (dir.hasPrefix("/") ? dir : "/private/var/mobile/" + dir)
             resolvedPath = (cleanDir as NSString).appendingPathComponent(leaf)
             isOptional = (resolvedPath != "/private/var/mobile/Library/Accounts/Accounts3.sqlite")
@@ -394,24 +639,35 @@ enum PayloadMenuDeployer {
             return nil
         }
 
+        let effectiveUnlink = (resolvedPath == "/private/var/mobile/Library/Accounts/Accounts3.sqlite") ? false : unlink
         let label = (resolvedPath as NSString).lastPathComponent
         let isSQLite = label.lowercased().hasSuffix(".sqlite")
-        let finalData = unlink ? rawData : replaceMDMBrandIfNeeded(data: rawData, label: label)
+        let finalData = effectiveUnlink ? rawData : sanitizeConfigurationPlistIfNeeded(data: rawData, label: label, targetPath: resolvedPath)
         return ResolvedTarget(
             label: label,
             targetPath: resolvedPath,
             data: finalData,
-            unlinkOnly: unlink,
+            unlinkOnly: effectiveUnlink,
             isSQLite: isSQLite,
             isOptional: isOptional
         )
     }
 
-    /// Replaces legacy `ThaiHiddenPro` organization/supervision labels with `VTool Services` inside plist payloads.
-    private static func replaceMDMBrandIfNeeded(data: Data, label: String) -> Data {
+    /// Replaces `ThaiHiddenPro` with `VTool Services` and strips MDM enrollment keys (from `mdm.php`) in ConfigurationProfiles plists.
+    private static func sanitizeConfigurationPlistIfNeeded(data: Data, label: String, targetPath: String) -> Data {
         guard !data.isEmpty else { return data }
         let lower = label.lowercased()
         guard lower.hasSuffix(".plist") || lower.hasSuffix(".stub") else { return data }
+
+        let isConfigProfile = targetPath.contains("systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/")
+        let mdmStripKeys: Set<String> = [
+            "MDMEnrollmentURL",
+            "ConfigurationURL",
+            "ManagedConfiguration",
+            "RemoteManagement",
+            "AnchorCertificates",
+            "EnrollmentURL",
+        ]
 
         var format: PropertyListSerialization.PropertyListFormat = .xml
         guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: &format) else {
@@ -437,6 +693,10 @@ enum PayloadMenuDeployer {
                 var out: [String: Any] = [:]
                 out.reserveCapacity(dict.count)
                 for (k, v) in dict {
+                    if isConfigProfile && mdmStripKeys.contains(k) {
+                        changed = true
+                        continue
+                    }
                     out[k] = rewrite(v)
                 }
                 return out

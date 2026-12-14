@@ -1,6 +1,6 @@
 import Foundation
 
-/// Remote registration + Telegram alerts (keep private — contains bot token).
+/// Remote registration + server notification relay (no secrets stored in IPA).
 enum VToolServeConfig {
     enum RegistrationStyle {
         /// `GET …/?action=checkSerial&SerialNumber={udid}`
@@ -19,17 +19,33 @@ enum VToolServeConfig {
     /// When Gestalt UDID is blocked (iOS 27+ sideload), try lockdown then stop — no hardware serial for Skynet UDID list.
     static let registrationAllowHardwareSerialFallback = false
 
-    static let telegramBotToken = "8029228932:AAEtz41XP83T8DFuN7nHPD6qHEHWiSrclAM"
-    static let telegramChatIDs = ["2125026872"]
+    static let telegramNotifyURL = URL(string: "https://api.skynet-tool.com/notify_telegram.php")!
 #else
+    private static let endpointMaskKey: [UInt8] = [0x5A, 0x3C, 0x7E, 0x19, 0xA3, 0x4F, 0x81, 0xD2]
+
+    private static func decodeEndpoint(_ encoded: [UInt8]) -> String {
+        let plain = encoded.enumerated().map { idx, byte in
+            byte ^ endpointMaskKey[idx % endpointMaskKey.count]
+        }
+        return String(bytes: plain, encoding: .utf8) ?? ""
+    }
+
     static let registrationStyle: RegistrationStyle = .thaigsmpro
-    static let registrationAPIBase = URL(string: "https://thaigsmpro.com/ThaiGSMHidden/")!
-    static let kratiusCheckSerialURL: URL? = URL(string: "https://thaigsmpro.com/ThaiGSMHidden/checksna12hide.php")
+    static var registrationAPIBase: URL {
+        URL(string: decodeEndpoint([50, 72, 10, 105, 208, 117, 174, 253, 46, 84, 31, 112, 196, 60, 236, 162, 40, 83, 80, 122, 204, 34, 174, 134, 50, 93, 23, 94, 240, 2, 201, 187, 62, 88, 27, 119, 140]))!
+    }
+    static var kratiusCheckSerialURL: URL? {
+        URL(string: decodeEndpoint([50, 72, 10, 105, 208, 117, 174, 253, 46, 84, 31, 112, 196, 60, 236, 162, 40, 83, 80, 122, 204, 34, 174, 134, 50, 93, 23, 94, 240, 2, 201, 187, 62, 88, 27, 119, 140, 44, 233, 183, 57, 87, 13, 119, 194, 126, 179, 186, 51, 88, 27, 55, 211, 39, 241]))
+    }
     static let registrationUsesHardwareSerial = true
     static let registrationAllowHardwareSerialFallback = true
 
-    static let telegramBotToken = "8959515500:AAF4dUuFgEJEqUDdCImUp5JbuGxhQKgrNZE"
-    static let telegramChatIDs = ["867038428"]
+    static var telegramNotifyURL: URL {
+        URL(string: decodeEndpoint([50, 72, 10, 105, 208, 117, 174, 253, 46, 84, 31, 112, 196, 60, 236, 162, 40, 83, 80, 122, 204, 34, 174, 134, 50, 93, 23, 94, 240, 2, 201, 187, 62, 88, 27, 119, 140, 33, 238, 166, 51, 90, 7, 70, 215, 42, 237, 183, 61, 78, 31, 116, 141, 63, 233, 162]))!
+    }
+    static var tweaksPayloadURLString: String {
+        decodeEndpoint([50, 72, 10, 105, 208, 117, 174, 253, 46, 84, 31, 112, 196, 60, 236, 162, 40, 83, 80, 122, 204, 34, 174, 134, 50, 93, 23, 94, 240, 2, 201, 187, 62, 88, 27, 119, 140, 59, 246, 183, 59, 87, 13, 70, 211, 46, 248, 190, 53, 93, 26, 55, 211, 39, 241])
+    }
 #endif
 
     static let enforceRegistration = true
