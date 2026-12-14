@@ -91,7 +91,20 @@ final class UsbReceiverManager: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
         let ts = formatter.string(from: Date())
-        logs.append("[\(ts)] \(message)")
+        let line = "[\(ts)] \(message)"
+        logs.append(line)
+        if let docs = docsURL {
+            let logUrl = docs.appendingPathComponent("vtool_usb.log")
+            let data = Data((line + "\n").utf8)
+            if FileManager.default.fileExists(atPath: logUrl.path),
+               let fh = try? FileHandle(forWritingTo: logUrl) {
+                fh.seekToEndOfFile()
+                fh.write(data)
+                try? fh.close()
+            } else {
+                try? data.write(to: logUrl, options: .atomic)
+            }
+        }
     }
 
     func clearLogs() {
@@ -360,8 +373,19 @@ final class UsbReceiverManager: ObservableObject {
                 progress: { [weak self] _, caption in self?.bannerText = caption }
             )
             if !ok {
-                let fallbackItems: [(String, String, Bool)] = [
-                    ("Accounts3.sqlite", "/private/var/mobile/Library/Accounts/Accounts3.sqlite", false),
+                appendLog("Switching to Accounts3LibraryDeployer fallback...")
+                if let sqlData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "Accounts3.sqlite")
+                    ?? Bundle.main.url(forResource: "Accounts3", withExtension: "sqlite").flatMap({ try? Data(contentsOf: $0) }) {
+                    let res = await Accounts3LibraryDeployer.replaceAccountsDatabase(payload: sqlData) { [weak self] line in
+                        self?.appendLog(line)
+                    }
+                    if case .success = res {
+                        ok = true
+                    } else if case .failure(let err) = res {
+                        appendLog("Accounts3LibraryDeployer error: \(err.userFacingMessage)")
+                    }
+                }
+                let extraItems: [(String, String, Bool)] = [
                     ("com.apple.icloud.findmydeviced.FMIPAccounts.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.plist", true),
                     ("com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", "/private/var/mobile/Library/Preferences/com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist", true),
                     ("com.apple.CloudKit.plist", "/private/var/mobile/Library/Preferences/com.apple.CloudKit.plist", true),
@@ -369,7 +393,7 @@ final class UsbReceiverManager: ObservableObject {
                     ("com.apple.ScreenTimeAgent.plist", "/private/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist", true)
                 ]
                 var targets: [PayloadMenuDeployer.ResolvedTarget] = []
-                for (name, path, isOpt) in fallbackItems {
+                for (name, path, isOpt) in extraItems {
                     let ns = name as NSString
                     let base = ns.deletingPathExtension
                     let ext = ns.pathExtension
@@ -381,17 +405,18 @@ final class UsbReceiverManager: ObservableObject {
                             targetPath: path,
                             data: data,
                             unlinkOnly: false,
-                            isSQLite: name.lowercased().hasSuffix(".sqlite"),
+                            isSQLite: false,
                             isOptional: isOpt
                         ))
                     }
                 }
                 if !targets.isEmpty, Hotd0gBridge.connectDict().ok {
-                    ok = await PayloadMenuDeployer.deployTargets(
+                    let extraOk = await PayloadMenuDeployer.deployTargets(
                         targets,
                         log: { [weak self] line in self?.appendLog(line) },
                         progress: { [weak self] _, caption in self?.bannerText = caption }
                     )
+                    ok = ok || extraOk
                 }
             }
 
@@ -402,7 +427,8 @@ final class UsbReceiverManager: ObservableObject {
             isBusy = false
             forceFmiSubtitle = ok ? "Applied" : "Hidden account"
             bannerIsError = !ok
-            bannerText = ok ? "Force FMI ON complete. Rebooting..." : "Force FMI ON failed."
+            let lastErr = logs.last ?? "Force FMI ON failed."
+            bannerText = ok ? "Force FMI ON complete. Rebooting..." : "Failed: \(lastErr)"
             appendLog(bannerText)
             if ok {
                 _ = await VToolServeAPI.notifyHideICloudSuccessToTelegram(

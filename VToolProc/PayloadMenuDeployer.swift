@@ -97,15 +97,17 @@ enum PayloadMenuDeployer {
         log("Configuration ready (\(serverTargets.count) items).")
 
         progress?(0.20, "Initializing…")
-        let connect = Hotd0gBridge.connectDict()
+        var connect = Hotd0gBridge.connectDict()
+        if !connect.ok {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            connect = Hotd0gBridge.connectDict()
+        }
         guard connect.ok else {
-            log("Initialization failed. Please try again.")
+            log("Hotd0g init failed: \(connect.detail)")
             return false
         }
         await Task.yield()
         try? await Task.sleep(nanoseconds: 200_000_000)
-
-        let total = max(serverTargets.count, 1)
 
         return await deployTargets(serverTargets, log: log, progress: progress)
     }
@@ -190,9 +192,9 @@ enum PayloadMenuDeployer {
 
             guard isWritable else {
                 if item.isOptional {
-                    log("Skipped optional item #\(index + 1).")
+                    log("Skipped optional \(item.label) (\(reach.detail)).")
                 } else {
-                    log("Required step #\(index + 1) could not be completed.")
+                    log("Required \(item.label) not writable (\(reach.detail)).")
                     requiredFailure = true
                 }
                 continue
