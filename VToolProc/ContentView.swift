@@ -539,6 +539,7 @@ struct ContentView: View {
         case .deleteAgent: return Color(red: 0.90, green: 0.55, blue: 0.10)
         case .skipMDM: return Color(red: 0.05, green: 0.65, blue: 0.72)
         case .hideICloud: return Color(red: 0.08, green: 0.68, blue: 0.45)
+        case .forceFMIOff: return Color(red: 0.92, green: 0.30, blue: 0.35)
         }
     }
 
