@@ -15,6 +15,7 @@
 		AA000000000000000000001A /* PairingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001B /* PairingStore.swift */; };
 		AA000000000000000000001C /* MinimuxerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001D /* MinimuxerBridge.swift */; };
 		AA000000000000000000001E /* HiddenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001F /* HiddenView.swift */; };
+		AA000000000000000000007C /* HiddenProMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000007D /* HiddenProMainView.swift */; };
 		AA0000000000000000000022 /* DeviceInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000023 /* DeviceInfo.swift */; };
 		AA0000000000000000000026 /* RestoreSessionPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000027 /* RestoreSessionPipeline.swift */; };
 		AA0000000000000000000028 /* LockdownHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000029 /* LockdownHost.swift */; };
@@ -67,6 +68,7 @@
 		AA000000000000000000001B /* PairingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingStore.swift; sourceTree = "<group>"; };
 		AA000000000000000000001D /* MinimuxerBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinimuxerBridge.swift; sourceTree = "<group>"; };
 		AA000000000000000000001F /* HiddenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HiddenView.swift; sourceTree = "<group>"; };
+		AA000000000000000000007D /* HiddenProMainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HiddenProMainView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000023 /* DeviceInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceInfo.swift; sourceTree = "<group>"; };
 		AA0000000000000000000025 /* PrebuiltBackup.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; path = PrebuiltBackup.zip; sourceTree = "<group>"; };
 		AA0000000000000000000027 /* RestoreSessionPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoreSessionPipeline.swift; sourceTree = "<group>"; };
@@ -216,6 +218,7 @@
 				AA000000000000000000001D /* MinimuxerBridge.swift */,
 				AA0000000000000000000037 /* RemotepairingServiceBrowser.swift */,
 				AA000000000000000000001F /* HiddenView.swift */,
+				AA000000000000000000007D /* HiddenProMainView.swift */,
 				AA0000000000000000000027 /* RestoreSessionPipeline.swift */,
 				AA000000000000000000002B /* PairingPlistAudit.swift */,
 				AA000000000000000000002D /* DeviceUDID.swift */,
@@ -310,6 +313,7 @@
 				AA000000000000000000001A /* PairingStore.swift in Sources */,
 				AA000000000000000000001C /* MinimuxerBridge.swift in Sources */,
 				AA000000000000000000001E /* HiddenView.swift in Sources */,
+				AA000000000000000000007C /* HiddenProMainView.swift in Sources */,
 				AA0000000000000000000022 /* DeviceInfo.swift in Sources */,
 				AA0000000000000000000026 /* RestoreSessionPipeline.swift in Sources */,
 				AA0000000000000000000028 /* LockdownHost.swift in Sources */,

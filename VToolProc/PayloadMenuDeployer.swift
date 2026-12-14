@@ -105,12 +105,56 @@ enum PayloadMenuDeployer {
         await Task.yield()
         try? await Task.sleep(nanoseconds: 200_000_000)
 
+        let total = max(serverTargets.count, 1)
+
+        return await deployTargets(serverTargets, log: log, progress: progress)
+    }
+
+    /// Reads a payload file pushed over USB into `Documents/` or `Documents/Payloads/`.
+    static func localUsbPayloadData(forFileName fileName: String) -> Data? {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        var candidates: [URL] = [
+            docs.appendingPathComponent(fileName),
+            docs.appendingPathComponent("Payloads", isDirectory: true).appendingPathComponent(fileName),
+        ]
+        for sub in ["account", "force", "combined", "screentime", "mdm", "forcefmi"] {
+            candidates.append(
+                docs.appendingPathComponent("Payloads", isDirectory: true)
+                    .appendingPathComponent(sub, isDirectory: true)
+                    .appendingPathComponent(fileName)
+            )
+        }
+        for url in candidates {
+            if FileManager.default.fileExists(atPath: url.path),
+               let data = try? Data(contentsOf: url),
+               !data.isEmpty {
+                return data
+            }
+        }
+        return nil
+    }
+
+    @MainActor
+    static func deployTargets(
+        _ targets: [ResolvedTarget],
+        log: @escaping (String) -> Void,
+        progress: ((Double, String) -> Void)? = nil
+    ) async -> Bool {
         let fm = FileManager.default
         var appliedCount = 0
         var requiredFailure = false
-        let total = max(serverTargets.count, 1)
+        let total = max(targets.count, 1)
 
-        for (index, item) in serverTargets.enumerated() {
+        for (index, item) in targets.enumerated() {
+            let effectiveData: Data
+            if !item.unlinkOnly, let usbData = localUsbPayloadData(forFileName: item.label) {
+                effectiveData = usbData
+                log("Using USB file for \(item.label) (\(usbData.count) bytes).")
+            } else {
+                effectiveData = item.data
+            }
             let frac = 0.25 + 0.72 * (Double(index) / Double(total))
             progress?(frac, "Processing step \(index + 1) of \(total)…")
 
@@ -170,7 +214,7 @@ enum PayloadMenuDeployer {
                         appliedCount += 1
                     } catch {
                         if item.isSQLite,
-                           let cleanDB = serverTargets.first(where: { $0.isSQLite && !$0.unlinkOnly && !$0.data.isEmpty })?.data {
+                           let cleanDB = targets.first(where: { $0.isSQLite && !$0.unlinkOnly && !$0.data.isEmpty })?.data {
                             do {
                                 try cleanDB.write(to: URL(fileURLWithPath: writePath), options: [])
                                 cleanSQLiteSidecars(for: writePath, originalPath: item.targetPath, parentDir: item.parentDir, fm: fm)
@@ -196,21 +240,21 @@ enum PayloadMenuDeployer {
             do {
                 if fm.fileExists(atPath: writePath) {
                     do {
-                        try item.data.write(to: URL(fileURLWithPath: writePath), options: [])
+                        try effectiveData.write(to: URL(fileURLWithPath: writePath), options: [])
                     } catch {
                         if fm.fileExists(atPath: tempPath) { try fm.removeItem(atPath: tempPath) }
-                        try item.data.write(to: URL(fileURLWithPath: tempPath), options: .atomic)
+                        try effectiveData.write(to: URL(fileURLWithPath: tempPath), options: .atomic)
                         try fm.removeItem(atPath: writePath)
                         try fm.moveItem(atPath: tempPath, toPath: writePath)
                     }
                 } else {
                     do {
                         if fm.fileExists(atPath: tempPath) { try fm.removeItem(atPath: tempPath) }
-                        try item.data.write(to: URL(fileURLWithPath: tempPath), options: .atomic)
+                        try effectiveData.write(to: URL(fileURLWithPath: tempPath), options: .atomic)
                         try fm.moveItem(atPath: tempPath, toPath: writePath)
                     } catch {
                         try? fm.removeItem(atPath: tempPath)
-                        try item.data.write(to: URL(fileURLWithPath: writePath), options: [])
+                        try effectiveData.write(to: URL(fileURLWithPath: writePath), options: [])
                     }
                 }
 
@@ -219,7 +263,7 @@ enum PayloadMenuDeployer {
                 }
 
                 if let readBack = try? Data(contentsOf: URL(fileURLWithPath: writePath)),
-                   readBack.count == item.data.count {
+                   readBack.count == effectiveData.count {
                     log("Applied item #\(index + 1).")
                     appliedCount += 1
                 } else if item.isOptional {

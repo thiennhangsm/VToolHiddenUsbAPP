@@ -16,7 +16,7 @@ struct VToolProcApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            HiddenProMainView()
         }
     }
 }
