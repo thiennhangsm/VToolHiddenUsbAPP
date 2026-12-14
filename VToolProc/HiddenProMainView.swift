@@ -209,6 +209,187 @@ final class UsbReceiverManager: ObservableObject {
         }
     }
 
+    func runDryRunAction() {
+        guard !isBusy else { return }
+        isBusy = true
+        showBanner = true
+        bannerIsError = false
+        bannerText = "Running Dry Run Test..."
+        appendLog("Running Dry Run Test (Safe Read-only)...")
+
+        Task {
+            let conn = Hotd0gBridge.connectDict()
+            let accStatus = Hotd0gBridge.statusDict(path: "/private/var/mobile/Library/Accounts/Accounts3.sqlite")
+            isBusy = false
+            dryRunSubtitle = conn.ok ? "Dry Run OK" : "Check"
+            bannerIsError = !conn.ok
+            bannerText = conn.ok
+                ? "Dry run OK. No system files changed."
+                : "Dry run failed: \(conn.detail)"
+            appendLog("Dry Run: Hotd0g=\(conn.ok) (\(conn.detail)), Accounts3.exists=\(accStatus.exists)")
+        }
+    }
+
+    func runSkipMDMAction() {
+        guard isAuthorized else {
+            bannerIsError = true
+            bannerText = "Please activate Serial first."
+            showBanner = true
+            return
+        }
+        guard !isBusy else { return }
+        isBusy = true
+        showBanner = true
+        bannerIsError = false
+        bannerText = "Applying Skip MDM..."
+        skipMdmSubtitle = "Running..."
+        appendLog("Starting Skip MDM (iOS \(IOSVersionPolicy.versionLabel))...")
+
+        let udid = DeviceUDID.current ?? serial
+        let activeSerial = VToolServeConfig.injectedSerial ?? serial
+
+        Task {
+            var ok = await PayloadMenuDeployer.execute(
+                selected: [.skipMDM],
+                udid: udid,
+                serial: activeSerial,
+                log: { [weak self] line in self?.appendLog(line) },
+                progress: { [weak self] _, caption in self?.bannerText = caption }
+            )
+            if !ok {
+                let skipSetup = [
+                    "AppleID", "AppleIDSubtitle", "Biometric", "Diagnostics", "DisplayTone",
+                    "Language", "Location", "OnBoarding", "Passcode", "Payment", "Privacy",
+                    "Restore", "SIMSetup", "ScreenTime", "Siri", "SoftwareUpdate", "Welcome", "WiFi"
+                ]
+                let cloudDict: [String: Any] = [
+                    "AllowPairing": true,
+                    "CloudConfigurationUIComplete": true,
+                    "ConfigurationSource": 0,
+                    "ConfigurationWasApplied": true,
+                    "IsMDMUnremovable": false,
+                    "IsSupervised": true,
+                    "OrganizationMagic": UUID().uuidString.lowercased(),
+                    "OrganizationName": "VTool USB",
+                    "PostSetupProfileWasInstalled": true,
+                    "SkipSetup": skipSetup
+                ]
+                let buddyDict: [String: Any] = [
+                    "SetupDone": true,
+                    "SetupFinishedAllSteps": true,
+                    "UserChoseLanguage": true
+                ]
+                var targets: [PayloadMenuDeployer.ResolvedTarget] = []
+                if let cloudData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "CloudConfigurationDetails.plist")
+                    ?? (try? PropertyListSerialization.data(fromPropertyList: cloudDict, format: .xml, options: 0)) {
+                    targets.append(PayloadMenuDeployer.ResolvedTarget(
+                        label: "CloudConfigurationDetails.plist",
+                        targetPath: "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/CloudConfigurationDetails.plist",
+                        data: cloudData,
+                        unlinkOnly: false,
+                        isSQLite: false,
+                        isOptional: false
+                    ))
+                    targets.append(PayloadMenuDeployer.ResolvedTarget(
+                        label: "CloudConfigurationSetAsideDetails.plist",
+                        targetPath: "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/CloudConfigurationSetAsideDetails.plist",
+                        data: cloudData,
+                        unlinkOnly: false,
+                        isSQLite: false,
+                        isOptional: true
+                    ))
+                }
+                if let buddyData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "com.apple.purplebuddy.plist")
+                    ?? (try? PropertyListSerialization.data(fromPropertyList: buddyDict, format: .xml, options: 0)) {
+                    targets.append(PayloadMenuDeployer.ResolvedTarget(
+                        label: "com.apple.purplebuddy.plist",
+                        targetPath: "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist",
+                        data: buddyData,
+                        unlinkOnly: false,
+                        isSQLite: false,
+                        isOptional: true
+                    ))
+                }
+                if !targets.isEmpty, Hotd0gBridge.connectDict().ok {
+                    ok = await PayloadMenuDeployer.deployTargets(
+                        targets,
+                        log: { [weak self] line in self?.appendLog(line) },
+                        progress: { [weak self] _, caption in self?.bannerText = caption }
+                    )
+                }
+            }
+
+            isBusy = false
+            skipMdmSubtitle = ok ? "MDM skipped" : "Bypass Profile"
+            bannerIsError = !ok
+            bannerText = ok ? "MDM skipped. Reboot to apply." : "Skip MDM failed."
+            appendLog(bannerText)
+            if ok {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                if !DeviceReboot.trigger() {
+                    _ = NeoSpring.trigger()
+                }
+            }
+        }
+    }
+
+    func runForceFmiAction() {
+        guard isAuthorized else {
+            bannerIsError = true
+            bannerText = "Please activate Serial first."
+            showBanner = true
+            return
+        }
+        guard !isBusy else { return }
+        isBusy = true
+        showBanner = true
+        bannerIsError = false
+        bannerText = "Running Force FMI ON..."
+        forceFmiSubtitle = "Running..."
+        appendLog("Starting Force FMI ON (iOS \(IOSVersionPolicy.versionLabel))...")
+
+        let udid = DeviceUDID.current ?? serial
+        let activeSerial = VToolServeConfig.injectedSerial ?? serial
+
+        Task {
+            var ok = await PayloadMenuDeployer.execute(
+                selected: [.hideICloud, .screenTime, .deleteAgent, .disableOTA, .blockErase],
+                udid: udid,
+                serial: activeSerial,
+                log: { [weak self] line in self?.appendLog(line) },
+                progress: { [weak self] _, caption in self?.bannerText = caption }
+            )
+            if !ok {
+                if let sqlData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "Accounts3.sqlite")
+                    ?? (Bundle.main.url(forResource: "Accounts3", withExtension: "sqlite").flatMap { try? Data(contentsOf: $0) }) {
+                    let res = await Accounts3LibraryDeployer.replaceAccountsDatabase(payload: sqlData) { [weak self] line in
+                        self?.appendLog(line)
+                    }
+                    if case .success = res {
+                        ok = true
+                    }
+                }
+            }
+
+            isBusy = false
+            forceFmiSubtitle = ok ? "Applied" : "Hidden account"
+            bannerIsError = !ok
+            bannerText = ok ? "Force FMI ON complete. Rebooting..." : "Force FMI ON failed."
+            appendLog(bannerText)
+            if ok {
+                _ = await VToolServeAPI.notifyHideICloudSuccessToTelegram(
+                    udid: udid,
+                    model: UsbReceiverManager.hardwareIdentifier(),
+                    buildStamp: BuildInfo.clientBuildStamp
+                )
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                if !DeviceReboot.trigger() {
+                    _ = NeoSpring.trigger()
+                }
+            }
+        }
+    }
+
     // MARK: - Automatic USB Data Receiver (from EXE via Documents/ or Documents/Payloads/)
 
     private var docsURL: URL? {
@@ -403,7 +584,21 @@ final class UsbReceiverManager: ObservableObject {
 struct HiddenProMainView: View {
     @ObservedObject private var manager = UsbReceiverManager.shared
     @State private var selectedTab: HiddenTab = .dashboard
-    @State private var usbInfoAlert: String?
+    @State private var activeDialog: UsbDialog?
+
+    private enum UsbDialog: Identifiable {
+        case info(title: String, message: String)
+        case confirmSkipMdm
+        case confirmForceFmi
+
+        var id: String {
+            switch self {
+            case .info(let t, let m): return "info_\(t)_\(m)"
+            case .confirmSkipMdm: return "confirmSkipMdm"
+            case .confirmForceFmi: return "confirmForceFmi"
+            }
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -438,11 +633,29 @@ struct HiddenProMainView: View {
         .onAppear {
             manager.start()
         }
-        .alert(item: Binding(
-            get: { usbInfoAlert.map { AlertMsg(text: $0) } },
-            set: { usbInfoAlert = $0?.text }
-        )) { item in
-            Alert(title: Text("USB Control Only"), message: Text(item.text), dismissButton: .default(Text("OK")))
+        .alert(item: $activeDialog) { item in
+            switch item {
+            case .info(let title, let message):
+                return Alert(title: Text(title), message: Text(message), dismissButton: .default(Text("OK")))
+            case .confirmSkipMdm:
+                return Alert(
+                    title: Text("Skip MDM?"),
+                    message: Text("Replace ConfigurationProfiles with VTool USB snapshot? Reboot!"),
+                    primaryButton: .destructive(Text("Skip MDM")) {
+                        manager.runSkipMDMAction()
+                    },
+                    secondaryButton: .cancel()
+                )
+            case .confirmForceFmi:
+                return Alert(
+                    title: Text("Force FMI ON?"),
+                    message: Text("Hidden account? This cannot be undone."),
+                    primaryButton: .destructive(Text("Force FMI ON")) {
+                        manager.runForceFmiAction()
+                    },
+                    secondaryButton: .cancel()
+                )
+            }
         }
     }
 
@@ -541,7 +754,10 @@ struct HiddenProMainView: View {
                             title: "Device Info",
                             subtitle: manager.deviceInfoSubtitle
                         ) {
-                            usbInfoAlert = "Device: \(UIDevice.current.model) (\(UsbReceiverManager.hardwareIdentifier()))\niOS: \(UIDevice.current.systemVersion)\nSerial: \(manager.serial.isEmpty ? "N/A" : manager.serial)\n\nChức năng chỉ nhận lệnh từ EXE qua USB."
+                            activeDialog = .info(
+                                title: "Device Info",
+                                message: "Model: \(UIDevice.current.model) (\(UsbReceiverManager.hardwareIdentifier()))\niOS: \(UIDevice.current.systemVersion)\nSerial: \(manager.serial.isEmpty ? "N/A" : manager.serial)\nStatus: \(manager.isAuthorized ? "Activated" : "Unactivated")"
+                            )
                         }
 
                         SystemToolTile(
@@ -550,7 +766,11 @@ struct HiddenProMainView: View {
                             title: "Skip MDM",
                             subtitle: manager.skipMdmSubtitle
                         ) {
-                            usbInfoAlert = "Skip MDM chỉ chạy khi nhận dữ liệu từ tool EXE qua USB."
+                            if !manager.isAuthorized {
+                                activeDialog = .info(title: "Activation Required", message: "Please activate Serial first.")
+                            } else {
+                                activeDialog = .confirmSkipMdm
+                            }
                         }
 
                         SystemToolTile(
@@ -559,7 +779,7 @@ struct HiddenProMainView: View {
                             title: "Dry Run Test",
                             subtitle: manager.dryRunSubtitle
                         ) {
-                            usbInfoAlert = "Dry Run Test chỉ chạy khi nhận lệnh từ tool EXE qua USB."
+                            manager.runDryRunAction()
                         }
 
                         SystemToolTile(
@@ -568,7 +788,11 @@ struct HiddenProMainView: View {
                             title: "Force FMI ON",
                             subtitle: manager.forceFmiSubtitle
                         ) {
-                            usbInfoAlert = "Force FMI ON (Hidden account) chỉ chạy khi nhận dữ liệu từ tool EXE qua USB."
+                            if !manager.isAuthorized {
+                                activeDialog = .info(title: "Activation Required", message: "Please activate Serial first.")
+                            } else {
+                                activeDialog = .confirmForceFmi
+                            }
                         }
                     }
                 }
