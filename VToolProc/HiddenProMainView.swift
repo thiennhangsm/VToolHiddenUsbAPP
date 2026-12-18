@@ -64,12 +64,9 @@ final class UsbReceiverManager: ObservableObject {
 
     private init() {
         let injected = VToolServeConfig.injectedSerial ?? ""
-        let hw = DeviceSerial.hardwareSerial() ?? ""
         let saved = UserDefaults.standard.string(forKey: serialStorageKey) ?? ""
         if !injected.isEmpty {
             self.serial = injected
-        } else if !hw.isEmpty {
-            self.serial = hw
         } else {
             self.serial = saved
         }
@@ -194,22 +191,9 @@ final class UsbReceiverManager: ObservableObject {
         }
     }
 
-    /// IOKit / Gestalt only. Never `minimuxer_get_serial` here — that `block_on`s lockdownd and sticks the banner.
+    /// IOKit only, off the main thread. Gestalt and lockdownd are not used at launch.
     private static func lookupHardwareSerial(timeout: TimeInterval) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
-            group.addTask {
-                let hw = DeviceSerial.hardwareSerial()
-                guard let hw, hw.count >= 6 else { return nil }
-                return hw
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        await DeviceSerial.iokitSerial(timeout: timeout)
     }
 
     private static func registrationWithTimeout(

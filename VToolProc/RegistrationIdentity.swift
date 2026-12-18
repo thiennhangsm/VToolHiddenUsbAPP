@@ -37,10 +37,10 @@ enum RegistrationIdentity {
             if let injected = VToolServeConfig.injectedSerial {
                 return Resolved(value: injected, kind: "serial")
             }
-            if let r = localHardwareSerial(pairingFileURL: pairingFileURL) {
-                return r
+            if let s = await DeviceSerial.iokitSerial(timeout: 2), s.count >= 6 {
+                return Resolved(value: s, kind: "serial")
             }
-            if let r = await lockdownSerialWithTimeout(seconds: 3.5) {
+            if let r = await lockdownSerialWithTimeout(seconds: 4) {
                 return r
             }
             if let m = manualUdid?.trimmingCharacters(in: .whitespacesAndNewlines), m.count >= 6 {

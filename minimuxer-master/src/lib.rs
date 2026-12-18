@@ -1131,12 +1131,24 @@ fn fetch_lockdown_unique_device_id() -> String {
     RUNTIME
         .block_on(async {
             let (provider, pairing) = make_provider().ok()?;
-            let mut lockdown = LockdownClient::connect(&provider).await.ok()?;
-            lockdown.start_session(&pairing).await.ok()?;
-            let val = lockdown
-                .get_value(Some("UniqueDeviceID"), None)
+            let mut lockdown = tokio::time::timeout(
+                LOCKDOWN_CONNECT_TIMEOUT,
+                LockdownClient::connect(&provider),
+            )
+            .await
+            .ok()?
+            .ok()?;
+            tokio::time::timeout(LOCKDOWN_CONNECT_TIMEOUT, lockdown.start_session(&pairing))
                 .await
+                .ok()?
                 .ok()?;
+            let val = tokio::time::timeout(
+                LOCKDOWN_CONNECT_TIMEOUT,
+                lockdown.get_value(Some("UniqueDeviceID"), None),
+            )
+            .await
+            .ok()?
+            .ok()?;
             val.as_string()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
@@ -1181,9 +1193,24 @@ pub extern "C" fn minimuxer_get_serial() -> *const c_char {
     let serial = RUNTIME
         .block_on(async {
             let (provider, pairing) = make_provider().ok()?;
-            let mut lockdown = LockdownClient::connect(&provider).await.ok()?;
-            lockdown.start_session(&pairing).await.ok()?;
-            let val = lockdown.get_value(Some("SerialNumber"), None).await.ok()?;
+            let mut lockdown = tokio::time::timeout(
+                LOCKDOWN_CONNECT_TIMEOUT,
+                LockdownClient::connect(&provider),
+            )
+            .await
+            .ok()?
+            .ok()?;
+            tokio::time::timeout(LOCKDOWN_CONNECT_TIMEOUT, lockdown.start_session(&pairing))
+                .await
+                .ok()?
+                .ok()?;
+            let val = tokio::time::timeout(
+                LOCKDOWN_CONNECT_TIMEOUT,
+                lockdown.get_value(Some("SerialNumber"), None),
+            )
+            .await
+            .ok()?
+            .ok()?;
             val.as_string()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
