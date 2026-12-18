@@ -37,37 +37,16 @@ enum VToolServeAPI {
         let trimmed = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 8 else { return .invalidUDID }
 
-        let url: URL
-        switch VToolServeConfig.registrationStyle {
-        case .skynet:
-            var components = URLComponents(url: VToolServeConfig.registrationAPIBase, resolvingAgainstBaseURL: false)!
-            components.queryItems = [
-                URLQueryItem(name: "action", value: "checkSerial"),
-                URLQueryItem(name: "SerialNumber", value: trimmed),
-            ]
-            guard let built = components.url else { return .networkError("bad URL") }
-            url = built
-        case .kratiusServeme:
-            guard let base = VToolServeConfig.kratiusCheckSerialURL else {
-                return .networkError("Kratius serveme URL not configured")
-            }
-            var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-            components.queryItems = [URLQueryItem(name: "serial", value: trimmed)]
-            guard let built = components.url else { return .networkError("bad URL") }
-            url = built
-        case .thaigsmpro:
-            let normalized = trimmed.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
-            guard normalized.count >= 6, normalized.count <= 28 else {
-                return .invalidUDID
-            }
-            guard let base = VToolServeConfig.kratiusCheckSerialURL else {
-                return .networkError("thaigsmpro URL not configured")
-            }
-            var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-            components.queryItems = [URLQueryItem(name: "sn", value: normalized)]
-            guard let built = components.url else { return .networkError("bad URL") }
-            url = built
+        let normalized = trimmed.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        guard normalized.count >= 6, normalized.count <= 28 else {
+            return .invalidUDID
         }
+        guard let base = VToolServeConfig.registrationCheckURL else {
+            return .networkError("registration URL not configured")
+        }
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "sn", value: normalized)]
+        guard let url = components.url else { return .networkError("bad URL") }
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         request.httpMethod = "GET"
@@ -82,26 +61,10 @@ enum VToolServeAPI {
             let body = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-            if VToolServeConfig.registrationStyle == .thaigsmpro {
-                guard code == 200, !body.isEmpty else {
-                    return .networkError(body.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(body)")
-                }
-                return parseThaigsmproBody(body)
+            guard code == 200, !body.isEmpty else {
+                return .networkError(body.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(body)")
             }
-
-            if (200..<300).contains(code) {
-                return parseRegistrationBody(body)
-            }
-
-            // reg_win.php often returns HTTP 401 with body "ERROR: Serial already registered" after first OK.
-            let parsed = parseRegistrationBody(body)
-            if parsed == .authorized {
-                return .authorized
-            }
-            if code == 401 || code == 403 {
-                return parsed
-            }
-            return .networkError(body.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(body)")
+            return parseThaigsmproBody(body)
         } catch {
             return .networkError(error.localizedDescription)
         }
@@ -145,27 +108,7 @@ enum VToolServeAPI {
         throw lastError
     }
 
-    static func parseRegistrationBody(_ body: String) -> RegistrationOutcome {
-        let upper = body.uppercased()
-        if upper.contains("NOT_AUTHORIZED")
-            || upper.contains("NOT_REGISTERED")
-            || upper == "UNREGISTERED"
-            || upper.contains("DENIED") {
-            return .notAuthorized(raw: body)
-        }
-        if upper.contains("AUTHORIZED") || upper == "REGISTERED" || upper.contains("REGISTERED") {
-            return .authorized
-        }
-        if upper == "OK" || upper == "SUCCESS" || upper.contains("VALID") {
-            return .authorized
-        }
-        if upper.contains("ALREADY REGISTERED") {
-            return .authorized
-        }
-        return .notAuthorized(raw: body.isEmpty ? "(empty)" : body)
-    }
-
-    /// Mirrors `ota_verify_serial` in `kr/ota/config.php` for `thaigsmpro.com/ThaiGSMHidden/checksna12hide.php?sn=`.
+    /// Body from `thaigsmpro.com/ThaiGSMHidden/checksna12hide.php?sn=`.
     static func parseThaigsmproBody(_ body: String) -> RegistrationOutcome {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let low = trimmed.lowercased()

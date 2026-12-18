@@ -57,6 +57,8 @@
 		AA0000000000000000000078 /* RMAdminStore-Cloud.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000079 /* RMAdminStore-Cloud.sqlite */; };
 		AA000000000000000000007A /* RMAdminStore-Local.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000007B /* RMAdminStore-Local.sqlite */; };
 		AA0000000000000000000080 /* BundledPayloads.json in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000081 /* BundledPayloads.json */; };
+		AA0000000000000000000092 /* IpaBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000091 /* IpaBundle.swift */; };
+		AA0000000000000000000094 /* ReleaseGuard.c in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000093 /* ReleaseGuard.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -112,6 +114,9 @@
 		AA0000000000000000000079 /* RMAdminStore-Cloud.sqlite */ = {isa = PBXFileReference; lastKnownFileType = file; path = "RMAdminStore-Cloud.sqlite"; sourceTree = "<group>"; };
 		AA000000000000000000007B /* RMAdminStore-Local.sqlite */ = {isa = PBXFileReference; lastKnownFileType = file; path = "RMAdminStore-Local.sqlite"; sourceTree = "<group>"; };
 		AA0000000000000000000081 /* BundledPayloads.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = BundledPayloads.json; sourceTree = "<group>"; };
+		AA0000000000000000000091 /* IpaBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IpaBundle.swift; sourceTree = "<group>"; };
+		AA0000000000000000000093 /* ReleaseGuard.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ReleaseGuard.c; sourceTree = "<group>"; };
+		AA0000000000000000000095 /* VToolProc.Release.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VToolProc.Release.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -212,6 +217,9 @@
 				AA0000000000000000000081 /* BundledPayloads.json */,
 				AA0000000000000000000033 /* PlatformSerial.c */,
 				AA0000000000000000000006 /* VToolProcApp.swift */,
+				AA0000000000000000000091 /* IpaBundle.swift */,
+				AA0000000000000000000093 /* ReleaseGuard.c */,
+				AA0000000000000000000095 /* VToolProc.Release.entitlements */,
 				AA0000000000000000000007 /* ContentView.swift */,
 				AA0000000000000000000015 /* DeviceSerial.swift */,
 				AA0000000000000000000023 /* DeviceInfo.swift */,
@@ -240,6 +248,7 @@
 				AA000000000000000000000A /* Sources */,
 				AA000000000000000000000B /* Frameworks */,
 				AA000000000000000000000C /* Resources */,
+				AA0000000000000000000090 /* Seal IPA assets */,
 			);
 			buildRules = (
 			);
@@ -289,21 +298,32 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000016 /* Assets.xcassets in Resources */,
-				AA0000000000000000000060 /* Accounts3.sqlite in Resources */,
-				AA000000000000000000006A /* CloudConfigurationDetails.plist in Resources */,
-				AA000000000000000000006C /* com.apple.accountsd.plist in Resources */,
-				AA000000000000000000006E /* com.apple.CloudKit.plist in Resources */,
-				AA0000000000000000000070 /* com.apple.icloud.findmydeviced.FMIPAccounts.notbackedup.plist in Resources */,
-				AA0000000000000000000072 /* com.apple.icloud.findmydeviced.FMIPAccounts.plist in Resources */,
-				AA0000000000000000000074 /* com.apple.purplebuddy.plist in Resources */,
-				AA0000000000000000000076 /* com.apple.ScreenTimeAgent.plist in Resources */,
-				AA0000000000000000000078 /* RMAdminStore-Cloud.sqlite in Resources */,
-				AA000000000000000000007A /* RMAdminStore-Local.sqlite in Resources */,
-				AA0000000000000000000080 /* BundledPayloads.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		AA0000000000000000000090 /* Seal IPA assets */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/seal-ipa-assets.py",
+				"$(SRCROOT)/VToolProc/Accounts3.sqlite",
+				"$(SRCROOT)/VToolProc/BundledPayloads.json",
+			);
+			name = "Seal IPA assets";
+			outputPaths = (
+				"$(CODESIGNING_FOLDER_PATH)/g.dat",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nDEST=\"${CODESIGNING_FOLDER_PATH:-${TARGET_BUILD_DIR}/${WRAPPER_NAME}}\"\npython3 \"${SRCROOT}/scripts/seal-ipa-assets.py\" \"${SRCROOT}/VToolProc\" \"$DEST\"\nif [ \"${CONFIGURATION}\" = \"Release\" ]; then\n  strip -x \"${DEST}/${EXECUTABLE_NAME}\" || true\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		AA000000000000000000000A /* Sources */ = {
@@ -348,6 +368,8 @@
 				AA0000000000000000000064 /* ConsumerHideLog.swift in Sources */,
 				AA0000000000000000000066 /* DeviceReboot.swift in Sources */,
 				AA0000000000000000000068 /* PayloadMenuDeployer.swift in Sources */,
+				AA0000000000000000000092 /* IpaBundle.swift in Sources */,
+				AA0000000000000000000094 /* ReleaseGuard.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -390,18 +412,23 @@
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				COPY_PHASE_STRIP = NO;
-				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				COPY_PHASE_STRIP = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEPLOYMENT_POSTPROCESSING = YES;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_GENERATE_DEBUGGING_SYMBOLS = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = non-global;
 				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
+				SWIFT_REFLECTION_METADATA_LEVEL = none;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
@@ -467,7 +494,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIconVTool;
-				CODE_SIGN_ENTITLEMENTS = VToolProc/VToolProc.entitlements;
+				CODE_SIGN_ENTITLEMENTS = VToolProc/VToolProc.Release.entitlements;
+				COPY_PHASE_STRIP = YES;
+				DEPLOYMENT_POSTPROCESSING = YES;
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = non-global;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = HUM884J4RS;
@@ -507,7 +538,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.vtool.hiddenpro.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/VToolProc/VToolBridging.h";
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
@@ -515,6 +546,7 @@
 					"$(SRCROOT)/VToolProc/ThirdParty/worse_finder_escape",
 					"$(SRCROOT)/VToolProc/ThirdParty/hotd0g",
 				);
+				SWIFT_REFLECTION_METADATA_LEVEL = none;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

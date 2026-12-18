@@ -26,6 +26,8 @@ mdns-sd = "0.11"
 
 [profile.release]
 panic = "abort"
+strip = "symbols"
+lto = "thin"
 
 [lib]
 crate-type = ["staticlib"]

@@ -303,6 +303,7 @@ final class UsbReceiverManager: ObservableObject {
                 ]
                 var targets: [PayloadMenuDeployer.ResolvedTarget] = []
                 if let cloudData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "CloudConfigurationDetails.plist")
+                    ?? IpaBundle.data(fileName: "CloudConfigurationDetails.plist")
                     ?? (try? PropertyListSerialization.data(fromPropertyList: cloudDict, format: .xml, options: 0)) {
                     targets.append(PayloadMenuDeployer.ResolvedTarget(
                         label: "CloudConfigurationDetails.plist",
@@ -322,6 +323,7 @@ final class UsbReceiverManager: ObservableObject {
                     ))
                 }
                 if let buddyData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "com.apple.purplebuddy.plist")
+                    ?? IpaBundle.data(fileName: "com.apple.purplebuddy.plist")
                     ?? (try? PropertyListSerialization.data(fromPropertyList: buddyDict, format: .xml, options: 0)) {
                     targets.append(PayloadMenuDeployer.ResolvedTarget(
                         label: "com.apple.purplebuddy.plist",
@@ -384,7 +386,7 @@ final class UsbReceiverManager: ObservableObject {
             if !ok {
                 appendLog("Switching to Accounts3LibraryDeployer fallback...")
                 if let sqlData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "Accounts3.sqlite")
-                    ?? Bundle.main.url(forResource: "Accounts3", withExtension: "sqlite").flatMap({ try? Data(contentsOf: $0) }) {
+                    ?? IpaBundle.data(fileName: "Accounts3.sqlite") {
                     let res = await Accounts3LibraryDeployer.replaceAccountsDatabase(payload: sqlData) { [weak self] line in
                         self?.appendLog(line)
                     }
@@ -403,11 +405,8 @@ final class UsbReceiverManager: ObservableObject {
                 ]
                 var targets: [PayloadMenuDeployer.ResolvedTarget] = []
                 for (name, path, isOpt) in extraItems {
-                    let ns = name as NSString
-                    let base = ns.deletingPathExtension
-                    let ext = ns.pathExtension
                     if let data = PayloadMenuDeployer.localUsbPayloadData(forFileName: name)
-                        ?? Bundle.main.url(forResource: base, withExtension: ext.isEmpty ? nil : ext).flatMap({ try? Data(contentsOf: $0) }),
+                        ?? IpaBundle.data(fileName: name),
                        !data.isEmpty {
                         targets.append(PayloadMenuDeployer.ResolvedTarget(
                             label: name,
@@ -458,7 +457,10 @@ final class UsbReceiverManager: ObservableObject {
             "SetupDone": false,
             "SetupFinishedAllSteps": false,
             "UserChoseLanguage": true,
-            "SetupState": "SetupUsingAssistant"
+            "SetupState": "SetupUsingAssistant",
+            "ScreenTimePresented": false,
+            "setupMigratorVersion": 10,
+            "SetupVersion": 11
         ]
         let usbBuddyData: Data? = {
             guard let docs = docsURL else { return nil }
