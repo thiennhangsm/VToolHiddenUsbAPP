@@ -17,18 +17,21 @@ struct UsbCommandPayload: Codable {
     let reboot: Bool?
 }
 
+/// Same palette as the Windows tool (`UiCol` in gui_main.cpp).
 private enum UsbTheme {
-    static let bg = Color(red: 8.0 / 255.0, green: 12.0 / 255.0, blue: 22.0 / 255.0) // #080c16
-    static let card = Color(red: 17.0 / 255.0, green: 25.0 / 255.0, blue: 43.0 / 255.0) // #11192b
-    static let cardInner = Color(red: 12.0 / 255.0, green: 18.0 / 255.0, blue: 32.0 / 255.0)
-    static let cardBorder = Color(red: 34.0 / 255.0, green: 48.0 / 255.0, blue: 77.0 / 255.0) // #22304d
-    static let accent = Color(red: 37.0 / 255.0, green: 99.0 / 255.0, blue: 235.0 / 255.0) // #2563eb
-    static let ink = Color(red: 241.0 / 255.0, green: 245.0 / 255.0, blue: 249.0 / 255.0) // #f1f5f9
-    static let muted = Color(red: 148.0 / 255.0, green: 163.0 / 255.0, blue: 184.0 / 255.0) // #94a3b8
-    static let green = Color(red: 34.0 / 255.0, green: 197.0 / 255.0, blue: 94.0 / 255.0) // #22c55e
-    static let red = Color(red: 239.0 / 255.0, green: 68.0 / 255.0, blue: 68.0 / 255.0) // #ef4444
-    static let purple = Color(red: 168.0 / 255.0, green: 85.0 / 255.0, blue: 247.0 / 255.0)
-    static let sky = Color(red: 56.0 / 255.0, green: 189.0 / 255.0, blue: 248.0 / 255.0)
+    static let bg = Color(red: 238.0 / 255.0, green: 242.0 / 255.0, blue: 246.0 / 255.0)
+    static let card = Color.white
+    static let cardInner = Color(red: 248.0 / 255.0, green: 250.0 / 255.0, blue: 252.0 / 255.0)
+    static let cardBorder = Color(red: 226.0 / 255.0, green: 232.0 / 255.0, blue: 240.0 / 255.0)
+    static let track = Color(red: 241.0 / 255.0, green: 245.0 / 255.0, blue: 249.0 / 255.0)
+    static let accent = Color(red: 10.0 / 255.0, green: 132.0 / 255.0, blue: 255.0 / 255.0)
+    static let ink = Color(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0)
+    static let muted = Color(red: 100.0 / 255.0, green: 116.0 / 255.0, blue: 139.0 / 255.0)
+    static let green = Color(red: 21.0 / 255.0, green: 128.0 / 255.0, blue: 61.0 / 255.0)
+    static let red = Color(red: 220.0 / 255.0, green: 38.0 / 255.0, blue: 38.0 / 255.0)
+    static let purple = Color(red: 124.0 / 255.0, green: 58.0 / 255.0, blue: 237.0 / 255.0)
+    static let sky = Color(red: 2.0 / 255.0, green: 132.0 / 255.0, blue: 199.0 / 255.0)
+    static let rose = Color(red: 225.0 / 255.0, green: 29.0 / 255.0, blue: 72.0 / 255.0)
 }
 
 @MainActor
@@ -55,6 +58,8 @@ final class UsbReceiverManager: ObservableObject {
 
     private var didAutoInit = false
     private var pollTimer: Timer?
+    private var lookupToken = 0
+    private var pendingVerify: DispatchWorkItem?
     private let pairingStore = PairingStore()
 
     private init() {
@@ -125,26 +130,7 @@ final class UsbReceiverManager: ObservableObject {
             appendLog("USB DeviceSerial from EXE: \(injected)")
             verifySerial()
         } else {
-            let clean = normalizedSerial(serial)
-            if clean.count >= 6 {
-                serial = clean
-                verifySerial()
-            } else {
-                bannerText = "Reading serial from device..."
-                Task {
-                    if let resolved = await RegistrationIdentity.resolve(
-                        pairingFileURL: pairingStore.hasPairingFile ? pairingStore.pairingURL : nil,
-                        pairingUdid: nil,
-                        lastUdid: nil,
-                        manualUdid: nil
-                    ), resolved.value.count >= 6 {
-                        serial = normalizedSerial(resolved.value)
-                        verifySerial()
-                    } else {
-                        bannerText = "Connect USB to EXE or enter SN / UDID"
-                    }
-                }
-            }
+            beginSerialCheck(allowHardwareLookup: true)
         }
 
         // Continuously watch Documents/ for files/commands pushed by EXE over USB
@@ -153,6 +139,94 @@ final class UsbReceiverManager: ObservableObject {
             Task { @MainActor in
                 await self?.pollUsbInbox()
             }
+        }
+    }
+
+    /// Serial is already on screen (typed or filled after launch). Check it.
+    /// Do not wait on lockdownd — that call blocks and leaves the reading banner up.
+    func scheduleVerifyIfReady() {
+        pendingVerify?.cancel()
+        let clean = normalizedSerial(serial)
+        guard clean.count >= 6, clean.count <= 32, !isBusy else { return }
+        if isAuthorized && VToolRegistrationCache.isAuthorized(deviceId: clean) { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.verifySerial()
+        }
+        pendingVerify = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private func beginSerialCheck(allowHardwareLookup: Bool) {
+        let clean = normalizedSerial(serial)
+        if clean.count >= 6 {
+            serial = clean
+            verifySerial()
+            return
+        }
+        guard allowHardwareLookup else {
+            bannerText = "Enter SN, then tap the key button"
+            bannerIsError = true
+            showBanner = true
+            return
+        }
+        bannerText = "Reading serial from device..."
+        bannerIsError = false
+        showBanner = true
+        lookupToken += 1
+        let token = lookupToken
+        Task.detached { [weak self] in
+            let found = await Self.lookupHardwareSerial(timeout: 3)
+            await MainActor.run {
+                guard let self, token == self.lookupToken else { return }
+                let typed = self.normalizedSerial(self.serial)
+                if typed.count >= 6 {
+                    self.serial = typed
+                    self.verifySerial()
+                } else if let found, self.normalizedSerial(found).count >= 6 {
+                    self.serial = self.normalizedSerial(found)
+                    self.verifySerial()
+                } else {
+                    self.bannerText = "Enter SN, then tap the key button"
+                    self.bannerIsError = true
+                    self.showBanner = true
+                }
+            }
+        }
+    }
+
+    /// IOKit / Gestalt only. Never `minimuxer_get_serial` here — that `block_on`s lockdownd and sticks the banner.
+    private static func lookupHardwareSerial(timeout: TimeInterval) async -> String? {
+        await withTaskGroup(of: String?.self) { group in
+            group.addTask {
+                let hw = DeviceSerial.hardwareSerial()
+                guard let hw, hw.count >= 6 else { return nil }
+                return hw
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private static func registrationWithTimeout(
+        _ sn: String,
+        seconds: TimeInterval
+    ) async -> VToolServeAPI.RegistrationOutcome {
+        await withTaskGroup(of: VToolServeAPI.RegistrationOutcome.self) { group in
+            group.addTask {
+                await VToolServeAPI.checkRegistration(deviceId: sn)
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return .networkError("timed out")
+            }
+            let first = await group.next() ?? .networkError("timed out")
+            group.cancelAll()
+            return first
         }
     }
 
@@ -175,6 +249,8 @@ final class UsbReceiverManager: ObservableObject {
     }
 
     func verifySerial() {
+        lookupToken += 1
+        pendingVerify?.cancel()
         let sn = normalizedSerial(serial)
         guard sn.count >= 6 && sn.count <= 32 else {
             isAuthorized = false
@@ -184,16 +260,28 @@ final class UsbReceiverManager: ObservableObject {
             showBanner = true
             return
         }
+        isBusy = true
         serial = sn
         UserDefaults.standard.set(sn, forKey: serialStorageKey)
-        isBusy = true
+        if VToolRegistrationCache.isAuthorized(deviceId: sn) {
+            isBusy = false
+            isAuthorized = true
+            deviceInfoSubtitle = "Activated"
+            bannerText = "Activated • Waiting USB data from EXE"
+            bannerIsError = false
+            showBanner = true
+            appendLog("Serial \(sn) cached: ACTIVE")
+            return
+        }
         bannerText = "Checking serial \(sn)..."
         bannerIsError = false
         showBanner = true
 
-        Task {
-            let outcome = await VToolServeAPI.checkRegistration(deviceId: sn)
-            isBusy = false
+        let token = lookupToken
+        Task { @MainActor in
+            let outcome = await Self.registrationWithTimeout(sn, seconds: 14)
+            guard token == self.lookupToken else { return }
+            self.isBusy = false
             switch outcome {
             case .authorized:
                 VToolRegistrationCache.markAuthorized(deviceId: sn)
@@ -737,12 +825,19 @@ struct HiddenProMainView: View {
             UsbTheme.bg.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // Header
-                Text("VTool USB")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundColor(UsbTheme.ink)
-                    .padding(.top, 14)
-                    .padding(.bottom, 16)
+                HStack(spacing: 10) {
+                    Image(BuildInfo.brandLogoAsset)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 36, height: 36)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Text(BuildInfo.displayName)
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundColor(UsbTheme.ink)
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 14)
 
                 Group {
                     switch selectedTab {
@@ -762,6 +857,7 @@ struct HiddenProMainView: View {
             }
             .padding(.horizontal, 16)
         }
+        .preferredColorScheme(.light)
         .onAppear {
             manager.start()
         }
@@ -811,6 +907,9 @@ struct HiddenProMainView: View {
                         TextField("Enter SN / UDID", text: $manager.serial, onCommit: {
                             manager.verifySerial()
                         })
+                        .onChange(of: manager.serial) { _ in
+                            manager.scheduleVerifyIfReady()
+                        }
                         .autocapitalization(.allCharacters)
                         .disableAutocorrection(true)
                         .font(.system(size: 15, weight: .medium, design: .monospaced))
@@ -835,7 +934,7 @@ struct HiddenProMainView: View {
                     Button(action: { manager.verifySerial() }) {
                         HStack {
                             Circle()
-                                .fill(manager.isAuthorized ? UsbTheme.green.opacity(0.22) : Color.white.opacity(0.08))
+                                .fill(manager.isAuthorized ? UsbTheme.green.opacity(0.14) : UsbTheme.track)
                                 .frame(width: 30, height: 30)
                                 .overlay(
                                     Image(systemName: "key.fill")
@@ -852,7 +951,7 @@ struct HiddenProMainView: View {
                             Spacer()
 
                             Circle()
-                                .fill(Color.white.opacity(0.08))
+                                .fill(UsbTheme.track)
                                 .frame(width: 28, height: 28)
                                 .overlay(
                                     Image(systemName: "chevron.right")
@@ -916,7 +1015,7 @@ struct HiddenProMainView: View {
 
                         SystemToolTile(
                             icon: "icloud.fill",
-                            iconColor: Color(red: 239.0 / 255.0, green: 83.0 / 255.0, blue: 102.0 / 255.0),
+                            iconColor: UsbTheme.rose,
                             title: "Force FMI ON",
                             subtitle: manager.forceFmiSubtitle
                         ) {

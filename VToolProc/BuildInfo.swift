@@ -2,34 +2,6 @@ import Foundation
 
 /// Shipped pipeline / IPA generation marker (must match `minimuxer_version()` suffix in Rust).
 enum BuildInfo {
-#if I3U_FLAVOR
-    static let hideStatusBrand = "i3u"
-    static let brandLogoAsset = "BrandLogoI3U"
-    static let displayName = "i3U Tools Hidden"
-    static let uiTagline = "PRO"
-    static let uiTaglineTracking: CGFloat = 5
-    static let bonjourPairingName = "i3U Tools Hidden"
-    static let windowsDesktopTool = "i3U Tools Hidden"
-    static let clientBuildStamp = "2025-12-12-i3u-hidden-1.3"
-#elseif IKEYPRO_FLAVOR
-    static let hideStatusBrand = "ikeypro"
-    static let brandLogoAsset = "BrandLogoIKeypro"
-    static let displayName = "iKeypro Hidden"
-    static let uiTagline = "PRO"
-    static let uiTaglineTracking: CGFloat = 5
-    static let bonjourPairingName = "iKeypro Hidden"
-    static let windowsDesktopTool = "iKeypro Hidden"
-    static let clientBuildStamp = "2025-12-12-ikeypro-hidden-1.3"
-#elseif IACTIVATOR_FLAVOR
-    static let hideStatusBrand = "iactivator"
-    static let brandLogoAsset = "BrandLogoIActivator"
-    static let displayName = "i-Activator Hidden"
-    static let uiTagline = "PRO"
-    static let uiTaglineTracking: CGFloat = 4
-    static let bonjourPairingName = "i-Activator Hidden"
-    static let windowsDesktopTool = "i-Activator Hidden"
-    static let clientBuildStamp = "2025-12-12-iactivator-hidden-1.3"
-#else
     static let hideStatusBrand = "vtool"
     static let brandLogoAsset = "BrandLogoVTool"
     static let displayName = "VTool USB"
@@ -38,7 +10,6 @@ enum BuildInfo {
     static let bonjourPairingName = "VTool USB"
     static let windowsDesktopTool = "VTool USB"
     static let clientBuildStamp = "2025-12-13-vtool-1.0"
-#endif
 
     /// File/trace crash UI — off for customer IPAs.
     static let showInternalDiagnostics = false

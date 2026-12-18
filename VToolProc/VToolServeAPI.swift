@@ -18,9 +18,9 @@ enum VToolRegistrationCache {
 enum VToolServeAPI {
     private static let registrationSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 25
-        config.timeoutIntervalForResource = 30
-        config.waitsForConnectivity = true
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 14
+        config.waitsForConnectivity = false
         config.allowsCellularAccess = true
         return URLSession(configuration: config)
     }()
