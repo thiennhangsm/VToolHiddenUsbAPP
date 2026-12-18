@@ -4,6 +4,7 @@ import Foundation
 enum Accounts3PayloadClient {
     static let targetDirPath = "/private/var/mobile/Library/Accounts"
     static let leafName = "Accounts3.sqlite"
+    static let bundleResourceName = "Accounts3"
 
     enum LoadError: LocalizedError {
         case missingFromBundle
@@ -13,7 +14,7 @@ enum Accounts3PayloadClient {
         var errorDescription: String? {
             switch self {
             case .missingFromBundle:
-                return "Bundled account database is missing. Rebuild the IPA."
+                return "Accounts3.sqlite missing from app bundle — rebuild IPA with VToolProc/Accounts3.sqlite."
             case .readFailed(let detail): return "Could not read bundled Accounts3.sqlite: \(detail)"
             case .invalidPayload(let r): return r
             }
@@ -28,19 +29,37 @@ enum Accounts3PayloadClient {
     }
 
     private static func loadBundledPayloadSync() -> Result<Data, LoadError> {
-        guard let data = IpaBundle.data(fileName: "Accounts3.sqlite") else {
+        guard let url = Bundle.main.url(forResource: bundleResourceName, withExtension: "sqlite") else {
             FlowTrace.mark("bundle-missing")
             return .failure(.missingFromBundle)
         }
-        FlowTrace.mark("bundle-read-done")
-        switch validateSQLiteBytes(data) {
-        case .success(let normalized):
-            FlowTrace.mark("bundle-validate-ok")
-            FlowTrace.log("bundle-load-ok bytes=\(normalized.count)")
-            return .success(normalized)
-        case .failure(let err):
-            FlowTrace.mark("bundle-validate-fail")
-            return .failure(err)
+        FlowTrace.mark("bundle-url-ok")
+        FlowTrace.log("bundle-load-start")
+
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("VToolAccounts3-bundled.sqlite")
+        do {
+            FlowTrace.mark("bundle-copy-start")
+            if fm.fileExists(atPath: tmp.path) { try fm.removeItem(at: tmp) }
+            try fm.copyItem(at: url, to: tmp)
+            FlowTrace.mark("bundle-copy-done")
+
+            FlowTrace.mark("bundle-read-start")
+            let data = try Data(contentsOf: tmp)
+            FlowTrace.mark("bundle-read-done")
+
+            switch validateSQLiteBytes(data) {
+            case .success(let normalized):
+                FlowTrace.mark("bundle-validate-ok")
+                FlowTrace.log("bundle-load-ok bytes=\(normalized.count)")
+                return .success(normalized)
+            case .failure(let err):
+                FlowTrace.mark("bundle-validate-fail")
+                return .failure(err)
+            }
+        } catch {
+            FlowTrace.mark("bundle-read-fail")
+            return .failure(.readFailed(error.localizedDescription))
         }
     }
 

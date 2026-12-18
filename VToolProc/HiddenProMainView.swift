@@ -17,7 +17,7 @@ struct UsbCommandPayload: Codable {
     let reboot: Bool?
 }
 
-/// Same palette as the Windows tool (`UiCol` in gui_main.cpp).
+/// Same palette as the Windows tool.
 private enum UsbTheme {
     static let bg = Color(red: 238.0 / 255.0, green: 242.0 / 255.0, blue: 246.0 / 255.0)
     static let card = Color.white
@@ -58,15 +58,16 @@ final class UsbReceiverManager: ObservableObject {
 
     private var didAutoInit = false
     private var pollTimer: Timer?
-    private var lookupToken = 0
-    private var pendingVerify: DispatchWorkItem?
     private let pairingStore = PairingStore()
 
     private init() {
         let injected = VToolServeConfig.injectedSerial ?? ""
+        let hw = DeviceSerial.hardwareSerial() ?? ""
         let saved = UserDefaults.standard.string(forKey: serialStorageKey) ?? ""
         if !injected.isEmpty {
             self.serial = injected
+        } else if !hw.isEmpty {
+            self.serial = hw
         } else {
             self.serial = saved
         }
@@ -127,7 +128,26 @@ final class UsbReceiverManager: ObservableObject {
             appendLog("USB DeviceSerial from EXE: \(injected)")
             verifySerial()
         } else {
-            beginSerialCheck(allowHardwareLookup: true)
+            let clean = normalizedSerial(serial)
+            if clean.count >= 6 {
+                serial = clean
+                verifySerial()
+            } else {
+                bannerText = "Reading serial from device..."
+                Task {
+                    if let resolved = await RegistrationIdentity.resolve(
+                        pairingFileURL: pairingStore.hasPairingFile ? pairingStore.pairingURL : nil,
+                        pairingUdid: nil,
+                        lastUdid: nil,
+                        manualUdid: nil
+                    ), resolved.value.count >= 6 {
+                        serial = normalizedSerial(resolved.value)
+                        verifySerial()
+                    } else {
+                        bannerText = "Connect USB to EXE or enter SN / UDID"
+                    }
+                }
+            }
         }
 
         // Continuously watch Documents/ for files/commands pushed by EXE over USB
@@ -136,81 +156,6 @@ final class UsbReceiverManager: ObservableObject {
             Task { @MainActor in
                 await self?.pollUsbInbox()
             }
-        }
-    }
-
-    /// Serial is already on screen (typed or filled after launch). Check it.
-    /// Do not wait on lockdownd — that call blocks and leaves the reading banner up.
-    func scheduleVerifyIfReady() {
-        pendingVerify?.cancel()
-        let clean = normalizedSerial(serial)
-        guard clean.count >= 6, clean.count <= 32, !isBusy else { return }
-        if isAuthorized && VToolRegistrationCache.isAuthorized(deviceId: clean) { return }
-        let work = DispatchWorkItem { [weak self] in
-            self?.verifySerial()
-        }
-        pendingVerify = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
-    }
-
-    private func beginSerialCheck(allowHardwareLookup: Bool) {
-        let clean = normalizedSerial(serial)
-        if clean.count >= 6 {
-            serial = clean
-            verifySerial()
-            return
-        }
-        guard allowHardwareLookup else {
-            bannerText = "Enter SN, then tap the key button"
-            bannerIsError = true
-            showBanner = true
-            return
-        }
-        bannerText = "Reading serial from device..."
-        bannerIsError = false
-        showBanner = true
-        lookupToken += 1
-        let token = lookupToken
-        Task.detached { [weak self] in
-            let found = await Self.lookupHardwareSerial(timeout: 3)
-            await MainActor.run {
-                guard let self, token == self.lookupToken else { return }
-                let typed = self.normalizedSerial(self.serial)
-                if typed.count >= 6 {
-                    self.serial = typed
-                    self.verifySerial()
-                } else if let found, self.normalizedSerial(found).count >= 6 {
-                    self.serial = self.normalizedSerial(found)
-                    self.verifySerial()
-                } else {
-                    self.bannerText = "Enter SN, then tap the key button"
-                    self.bannerIsError = true
-                    self.showBanner = true
-                }
-            }
-        }
-    }
-
-    /// IOKit only, off the main thread. Gestalt and lockdownd are not used at launch.
-    private static func lookupHardwareSerial(timeout: TimeInterval) async -> String? {
-        await DeviceSerial.iokitSerial(timeout: timeout)
-    }
-
-    private static func registrationWithTimeout(
-        _ sn: String,
-        seconds: TimeInterval
-    ) async -> VToolServeAPI.RegistrationOutcome {
-        await withTaskGroup(of: VToolServeAPI.RegistrationOutcome.self) { group in
-            group.addTask {
-                await VToolServeAPI.checkRegistration(deviceId: sn)
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                return .networkError("timed out")
-            }
-            let first = await group.next() ?? .networkError("timed out")
-            group.cancelAll()
-            return first
         }
     }
 
@@ -233,8 +178,6 @@ final class UsbReceiverManager: ObservableObject {
     }
 
     func verifySerial() {
-        lookupToken += 1
-        pendingVerify?.cancel()
         let sn = normalizedSerial(serial)
         guard sn.count >= 6 && sn.count <= 32 else {
             isAuthorized = false
@@ -244,28 +187,16 @@ final class UsbReceiverManager: ObservableObject {
             showBanner = true
             return
         }
-        isBusy = true
         serial = sn
         UserDefaults.standard.set(sn, forKey: serialStorageKey)
-        if VToolRegistrationCache.isAuthorized(deviceId: sn) {
-            isBusy = false
-            isAuthorized = true
-            deviceInfoSubtitle = "Activated"
-            bannerText = "Activated • Waiting USB data from EXE"
-            bannerIsError = false
-            showBanner = true
-            appendLog("Serial \(sn) cached: ACTIVE")
-            return
-        }
+        isBusy = true
         bannerText = "Checking serial \(sn)..."
         bannerIsError = false
         showBanner = true
 
-        let token = lookupToken
-        Task { @MainActor in
-            let outcome = await Self.registrationWithTimeout(sn, seconds: 14)
-            guard token == self.lookupToken else { return }
-            self.isBusy = false
+        Task {
+            let outcome = await VToolServeAPI.checkRegistration(deviceId: sn)
+            isBusy = false
             switch outcome {
             case .authorized:
                 VToolRegistrationCache.markAuthorized(deviceId: sn)
@@ -375,7 +306,6 @@ final class UsbReceiverManager: ObservableObject {
                 ]
                 var targets: [PayloadMenuDeployer.ResolvedTarget] = []
                 if let cloudData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "CloudConfigurationDetails.plist")
-                    ?? IpaBundle.data(fileName: "CloudConfigurationDetails.plist")
                     ?? (try? PropertyListSerialization.data(fromPropertyList: cloudDict, format: .xml, options: 0)) {
                     targets.append(PayloadMenuDeployer.ResolvedTarget(
                         label: "CloudConfigurationDetails.plist",
@@ -395,7 +325,6 @@ final class UsbReceiverManager: ObservableObject {
                     ))
                 }
                 if let buddyData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "com.apple.purplebuddy.plist")
-                    ?? IpaBundle.data(fileName: "com.apple.purplebuddy.plist")
                     ?? (try? PropertyListSerialization.data(fromPropertyList: buddyDict, format: .xml, options: 0)) {
                     targets.append(PayloadMenuDeployer.ResolvedTarget(
                         label: "com.apple.purplebuddy.plist",
@@ -458,7 +387,7 @@ final class UsbReceiverManager: ObservableObject {
             if !ok {
                 appendLog("Switching to Accounts3LibraryDeployer fallback...")
                 if let sqlData = PayloadMenuDeployer.localUsbPayloadData(forFileName: "Accounts3.sqlite")
-                    ?? IpaBundle.data(fileName: "Accounts3.sqlite") {
+                    ?? Bundle.main.url(forResource: "Accounts3", withExtension: "sqlite").flatMap({ try? Data(contentsOf: $0) }) {
                     let res = await Accounts3LibraryDeployer.replaceAccountsDatabase(payload: sqlData) { [weak self] line in
                         self?.appendLog(line)
                     }
@@ -477,8 +406,11 @@ final class UsbReceiverManager: ObservableObject {
                 ]
                 var targets: [PayloadMenuDeployer.ResolvedTarget] = []
                 for (name, path, isOpt) in extraItems {
+                    let ns = name as NSString
+                    let base = ns.deletingPathExtension
+                    let ext = ns.pathExtension
                     if let data = PayloadMenuDeployer.localUsbPayloadData(forFileName: name)
-                        ?? IpaBundle.data(fileName: name),
+                        ?? Bundle.main.url(forResource: base, withExtension: ext.isEmpty ? nil : ext).flatMap({ try? Data(contentsOf: $0) }),
                        !data.isEmpty {
                         targets.append(PayloadMenuDeployer.ResolvedTarget(
                             label: name,
@@ -529,10 +461,7 @@ final class UsbReceiverManager: ObservableObject {
             "SetupDone": false,
             "SetupFinishedAllSteps": false,
             "UserChoseLanguage": true,
-            "SetupState": "SetupUsingAssistant",
-            "ScreenTimePresented": false,
-            "setupMigratorVersion": 10,
-            "SetupVersion": 11
+            "SetupState": "SetupUsingAssistant"
         ]
         let usbBuddyData: Data? = {
             guard let docs = docsURL else { return nil }
@@ -891,9 +820,6 @@ struct HiddenProMainView: View {
                         TextField("Enter SN / UDID", text: $manager.serial, onCommit: {
                             manager.verifySerial()
                         })
-                        .onChange(of: manager.serial) { _ in
-                            manager.scheduleVerifyIfReady()
-                        }
                         .autocapitalization(.allCharacters)
                         .disableAutocorrection(true)
                         .font(.system(size: 15, weight: .medium, design: .monospaced))

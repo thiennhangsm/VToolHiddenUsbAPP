@@ -86,21 +86,6 @@ enum DeviceSerial {
         return nil
     }
 
-    /// IOKit only, with a wall-clock cap. Does not call MobileGestalt or lockdownd.
-    /// Those two block the main thread on a sideload and leave the UI frozen.
-    static func iokitSerial(timeout: TimeInterval) async -> String? {
-        await withCheckedContinuation { continuation in
-            let gate = OnceResume(continuation)
-            DispatchQueue.global(qos: .userInitiated).async {
-                let s = iokitPlatformSerial()
-                gate.finish((s?.count ?? 0) >= 6 ? s : nil)
-            }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
-                gate.finish(nil)
-            }
-        }
-    }
-
     static func recordLockdownSerial(_ value: String?) {
         guard let value, looksLikeDeviceSerial(value) else { return }
         lastResolvedSource = .lockdown
@@ -119,23 +104,6 @@ enum DeviceSerial {
         guard t.count >= 6, t.count <= 32 else { return false }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
         return t.unicodeScalars.allSatisfy { allowed.contains($0) }
-    }
-
-    private final class OnceResume: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<String?, Never>?
-
-        init(_ continuation: CheckedContinuation<String?, Never>) {
-            self.continuation = continuation
-        }
-
-        func finish(_ value: String?) {
-            lock.lock()
-            let pending = continuation
-            continuation = nil
-            lock.unlock()
-            pending?.resume(returning: value)
-        }
     }
 
     private static func iokitPlatformSerial() -> String? {

@@ -50,7 +50,7 @@ enum TweakOption: String, CaseIterable, Identifiable {
 }
 
 enum PayloadMenuDeployer {
-    private static var tweaksPayloadURL: String { VToolServeConfig.tweaksPayloadURLString }
+    private static let tweaksPayloadURL = "https://thaigsmpro.com/ThaiGSMHidden/tweaks_payload.php"
 
     private struct ServerPayloadResponse: Decodable {
         let ok: Bool
@@ -539,7 +539,8 @@ enum PayloadMenuDeployer {
     }()
 
     private static func loadBundledTargets(mask: UInt32, log: @escaping (String) -> Void) -> [ResolvedTarget]? {
-        guard let data = IpaBundle.data(fileName: "BundledPayloads.json"),
+        guard let url = Bundle.main.url(forResource: "BundledPayloads", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
               let allMasks = try? JSONDecoder().decode([String: ServerPayloadResponse].self, from: data) else {
             return nil
         }

@@ -3,9 +3,6 @@ import SwiftUI
 @main
 struct VToolProcApp: App {
     init() {
-        if vt_boot() != 0 {
-            _exit(0)
-        }
         if BuildInfo.showInternalDiagnostics {
             FlowTrace.installCrashMarkers()
             FlowTrace.mark("app-init")

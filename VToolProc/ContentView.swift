@@ -2856,6 +2856,8 @@ struct ContentView: View {
 
     private var registrationEndpointLabel: String {
         switch VToolServeConfig.registrationStyle {
+        case .kratiusServeme: return "vtool.com serveme"
+        case .skynet: return "skynet-tool API"
         case .thaigsmpro: return "thaigsmpro.com"
         }
     }
